@@ -1,0 +1,20 @@
+{
+  "name": "org.avalon712.unihtn",
+  "displayName": "UniHTN",
+  "version": "0.0.1",
+  "unity": "2022.3",
+  "description": "高级AI系统分层任务网络HTN的Unity实现",
+  "repository": {
+    "url": "https://github.com/Avalon712/UniHTN.git",
+    "type": "git"
+  },
+  "author": {
+    "name": "Avalon712",
+    "email": "2947897147@qq.com"
+  },
+  "keywords": [
+    "AI",
+    "HTN"
+  ],
+  "license": "MIT"
+}

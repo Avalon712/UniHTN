@@ -1,0 +1,15 @@
+.cursor-ew {
+    cursor: resize-horizontal;
+}
+
+.cursor-ns {
+    cursor: resize-vertical;
+}
+
+.cursor-nwse {
+    cursor: resize-up-left;
+}
+
+.cursor-nesw {
+    cursor: resize-up-right;
+}
