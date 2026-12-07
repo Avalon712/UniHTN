@@ -4,9 +4,37 @@ Unity 分层任务网络（HTN）框架。用 **WorldKey / Domain / Primitive / 
 
 - **Unity**：2022.3+
 - **包名**：`org.avalon712.unihtn`
+- **仓库**：[https://github.com/Avalon712/UniHTN.git](https://github.com/Avalon712/UniHTN.git)
 - **数据根目录**（与 Assets 分离）：项目根下的 `HTN/`
   - `HTN/WorldKeys.json` — 全局 WorldKey 定义
   - `HTN/*.htn.json` — HTN Design 抽象设计文档（可给 AI 生成）
+
+---
+
+## 安装
+
+### 一、方式一
+
+通过 Package Manager 的 **Add package from git URL** 添加，填写下面的 URL：
+
+```text
+https://github.com/Avalon712/UniHTN.git
+```
+
+### 二、方式二
+
+把仓库下载到本地，然后通过 Package Manager 的 **Add package from disk**，选中该目录下的 `package.json`。
+
+### 三、方式三
+
+在项目的 `Packages` 目录下创建一个子目录，名称取 **org.avalon712.unihtn@0.0.1**，把仓库内容放进这个目录。Unity 会识别其中的 `package.json`，并把包加入项目。
+
+安装后可在菜单中找到：
+
+- `UniHTN` → `World Keys Generator`
+- `UniHTN` → `Domain Editor`
+- `UniHTN` → `HTN Design`
+- `UniHTN` → `Runtime Debugger`
 
 ---
 
