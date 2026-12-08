@@ -284,9 +284,8 @@ namespace UniHTN.Editor
         }
 
         /// <summary>
-        /// <summary>
-        /// 可链接的已有任务：仅原子任务（复合任务易形成递归环）。
-        /// 原子任务可跨 Method 共享同一实例；仅排除 Root、源自身、本 Method 已引用的。
+        /// 可链接的已有任务：原子可跨 Method 共享；复合需通过分解环检测，且避免被多 Method 交叉占用。
+        /// 排除 Root、源自身、本 Method 已引用的。
         /// </summary>
         public List<BaseTask> GetLinkableExistingTasks(string sourceNodeId, PortLinkKind kind)
         {
@@ -309,21 +308,37 @@ namespace UniHTN.Editor
                     continue;
                 }
 
-                // 已有任务只允许原子任务
-                if (task is not PrimitiveTask)
+                if (task is not PrimitiveTask && task is not CompoundTask)
                 {
                     continue;
                 }
 
-                // 本 Method 已包含则不再列出；其它 Method 引用不阻塞（可共享）
+                if (owner != null && !DomainAssetService.CanAddTaskToMethod(_domain, owner.Owner, task))
+                {
+                    continue;
+                }
+
+                // 本 Method 已包含则不再列出
                 if (ownerMethod?.tasks != null && ownerMethod.tasks.Contains(task))
                 {
                     continue;
                 }
 
+                // 复合任务：图上单节点，避免被多个 Method 链交叉占用
+                if (task is CompoundTask)
+                {
+                    MethodNode compoundOwner = FindMethodOwningTask(task);
+                    if (compoundOwner != null && compoundOwner != owner)
+                    {
+                        continue;
+                    }
+                }
+
                 if (kind == PortLinkKind.SequenceOut && source != null)
                 {
-                    HtnGraphNode taskNode = GetNode(AssetId(task));
+                    HtnGraphNode taskNode = task is PrimitiveTask
+                        ? null
+                        : GetNode(AssetId(task));
                     if (taskNode != null && WouldCreateSequenceCycle(source, taskNode))
                     {
                         continue;
@@ -382,9 +397,11 @@ namespace UniHTN.Editor
             }
             else if (choice.IsNewCompound)
             {
-                // 已有任务入口只允许原子；搜索窗若仍露出复合则拒绝挂到 Method
-                Debug.LogWarning("UniHTN: Method 下只能挂原子任务，避免递归。");
-                return;
+                task = DomainAssetService.CreateCompoundTask(
+                    _domain,
+                    MakeUniqueTaskName("Compound"),
+                    saveAssets: false);
+                createdNew = true;
             }
             else
             {
@@ -396,10 +413,26 @@ namespace UniHTN.Editor
                 createdNew = true;
             }
 
-            if (task == null || task is not PrimitiveTask)
+            if (task == null || (task is not PrimitiveTask && task is not CompoundTask))
             {
-                Debug.LogWarning("UniHTN: Method 仅支持原子任务。");
+                Debug.LogWarning("UniHTN: Method 仅支持原子或复合任务。");
                 return;
+            }
+
+            if (!DomainAssetService.CanAddTaskToMethod(_domain, owner.Owner, task))
+            {
+                Debug.LogWarning($"UniHTN: 不能将 {task.name} 加入 Method（Root 或会造成分解环）。");
+                return;
+            }
+
+            if (task is CompoundTask)
+            {
+                MethodNode compoundOwner = FindMethodOwningTask(task);
+                if (compoundOwner != null && compoundOwner != owner)
+                {
+                    Debug.LogWarning($"UniHTN: 复合任务 {task.name} 已被其它 Method 占用。");
+                    return;
+                }
             }
 
             if (method.tasks != null && method.tasks.Contains(task))
@@ -424,8 +457,17 @@ namespace UniHTN.Editor
             EditorUtility.SetDirty(owner.Owner);
             Undo.CollapseUndoOperations(undoGroup);
 
-            // 本 Method 链上独立画一个引用节点（同一资产在别的 Method 里另画）
-            PrimitiveTaskNode target = EnsurePrimitiveUsage(owner, slot, (PrimitiveTask)task);
+            HtnGraphNode target;
+            if (task is PrimitiveTask primitive)
+            {
+                // 本 Method 链上独立画一个引用节点（同一资产在别的 Method 里另画）
+                target = EnsurePrimitiveUsage(owner, slot, primitive);
+            }
+            else
+            {
+                target = EnsureTaskNode(task);
+            }
+
             if (target?.HierarchyIn == null)
             {
                 Debug.LogWarning($"UniHTN: 无法创建任务节点 {task.name}。");
@@ -487,32 +529,9 @@ namespace UniHTN.Editor
 
         private string MakeUniqueTaskName(string baseName)
         {
-            baseName = string.IsNullOrWhiteSpace(baseName) ? "Task" : baseName;
-            HashSet<string> used = new HashSet<string>();
-            List<BaseTask> all = DomainAssetService.CollectTasks(_domain);
-            for (int i = 0; i < all.Count; i++)
-            {
-                if (all[i] != null)
-                {
-                    used.Add(all[i].name);
-                }
-            }
-
-            if (!used.Contains(baseName))
-            {
-                return baseName;
-            }
-
-            for (int i = 1; i < 1000; i++)
-            {
-                string candidate = $"{baseName}_{i}";
-                if (!used.Contains(candidate))
-                {
-                    return candidate;
-                }
-            }
-
-            return $"{baseName}_{Guid.NewGuid():N}".Substring(0, 16);
+            return DomainAssetService.MakeUniqueSubAssetName(
+                _domain,
+                string.IsNullOrWhiteSpace(baseName) ? "Task" : baseName);
         }
 
         private MethodNode ResolveLinkOwner(HtnGraphNode source, PortLinkKind kind)
@@ -660,6 +679,19 @@ namespace UniHTN.Editor
         {
             _floatingInspector?.RefreshTitle(title);
             _floatingInspector?.BringToFront();
+        }
+
+        public void UpdateCompoundMethodPortLabel(CompoundTask owner, int methodIndex, string methodName)
+        {
+            if (owner == null)
+            {
+                return;
+            }
+
+            if (GetNode(AssetId(owner)) is CompoundTaskNode compound)
+            {
+                compound.UpdateMethodPortLabel(methodIndex, methodName);
+            }
         }
 
         public void SetDomain(Domain domain)
@@ -975,10 +1007,20 @@ namespace UniHTN.Editor
                 return to is MethodNode method && method.Owner == compound.Task;
             }
 
-            // Method 出港 -> 原子任务可共享；复合任务仍避免被多方法交叉占用
+            // Method 出港 -> 原子可共享；复合需无分解环，且避免被多方法交叉占用
             if (from is MethodNode methodFrom && toIsTask)
             {
                 BaseTask task = GetTask(to);
+                if (task == null)
+                {
+                    return false;
+                }
+
+                if (!DomainAssetService.CanAddTaskToMethod(_domain, methodFrom.Owner, task))
+                {
+                    return false;
+                }
+
                 if (task is PrimitiveTask)
                 {
                     // 已有本 Method→该任务的边则不再连；数据列表含引用但边缺失时仍允许补连
@@ -1000,15 +1042,39 @@ namespace UniHTN.Editor
                 return owner == null || owner == methodFrom;
             }
 
-            // 顺序出港：按绘制节点判自环（同一资产的不同引用节点可以并存）
+            // 顺序出港：顺序链自环 + 复合分解环
             if (HtnGraphNode.IsSequencePort(output) && toIsTask)
             {
-                if (GetTask(from) == null || GetTask(to) == null || from == to)
+                BaseTask fromTask = GetTask(from);
+                BaseTask toTask = GetTask(to);
+                if (fromTask == null || toTask == null || from == to)
                 {
                     return false;
                 }
 
-                return !WouldCreateSequenceCycle(from, to);
+                if (WouldCreateSequenceCycle(from, to))
+                {
+                    return false;
+                }
+
+                MethodNode chainOwner = FindMethodOwningOrLeading(fromTask)
+                                       ?? FindMethodOwningOrLeading(toTask);
+                if (chainOwner != null
+                    && !DomainAssetService.CanAddTaskToMethod(_domain, chainOwner.Owner, toTask))
+                {
+                    return false;
+                }
+
+                if (toTask is CompoundTask)
+                {
+                    MethodNode compoundOwner = FindMethodOwningTask(toTask);
+                    if (compoundOwner != null && chainOwner != null && compoundOwner != chainOwner)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
             }
 
             return false;
@@ -1153,7 +1219,7 @@ namespace UniHTN.Editor
                 }
                 else
                 {
-                    // 复合仍按资源展开（Method 下通常只挂原子）
+                    // 复合按资源单节点展开
                     child = EnsureTaskNode(sub);
                 }
 

@@ -51,14 +51,7 @@ namespace UniHTN.Editor
             }
         }
 
-        public static string JsonPath
-        {
-            get
-            {
-                string projectRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-                return Path.Combine(projectRoot, "HTN", "DomainGraphLayouts.json");
-            }
-        }
+        public static string JsonPath => HtnPaths.DomainGraphLayoutsJson;
 
         public static bool TryLoad(
             string domainAssetPath,

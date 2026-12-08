@@ -11,20 +11,20 @@ namespace UniHTN.Editor
     /// </summary>
     public static class DomainAssetService
     {
-        private const string AssetRootPrefsKey = "UniHTN.Domain.AssetRoot";
         public const string DefaultAssetRoot = "Assets/Resources";
 
         public static string AssetRoot
         {
             get
             {
-                string path = EditorPrefs.GetString(AssetRootPrefsKey, DefaultAssetRoot);
+                string path = HtnEditorSettings.Current.domainAssetRoot;
                 return string.IsNullOrWhiteSpace(path) ? DefaultAssetRoot : path.Replace('\\', '/').TrimEnd('/');
             }
             set
             {
                 string path = string.IsNullOrWhiteSpace(value) ? DefaultAssetRoot : value.Replace('\\', '/').TrimEnd('/');
-                EditorPrefs.SetString(AssetRootPrefsKey, path);
+                HtnEditorSettings.Current.domainAssetRoot = path;
+                HtnEditorSettings.Save();
             }
         }
 
@@ -100,7 +100,7 @@ namespace UniHTN.Editor
 
             // 默认 Root：随 Domain 生命周期，不可替换 / 不可单独删除
             CompoundTask root = ScriptableObject.CreateInstance<CompoundTask>();
-            root.name = "Root";
+            root.name = MakeUniqueSubAssetName(domain, "Root");
             root.methods = new List<ExecuteMethod>();
             Undo.RegisterCreatedObjectUndo(root, "Create Domain");
             AddSubAsset(domain, root);
@@ -141,7 +141,7 @@ namespace UniHTN.Editor
             Undo.SetCurrentGroupName("Ensure Domain Root");
             int group = Undo.GetCurrentGroup();
             CompoundTask root = ScriptableObject.CreateInstance<CompoundTask>();
-            root.name = "Root";
+            root.name = MakeUniqueSubAssetName(domain, "Root");
             root.methods = new List<ExecuteMethod>();
             Undo.RegisterCreatedObjectUndo(root, "Ensure Domain Root");
             AddSubAsset(domain, root);
@@ -175,11 +175,90 @@ namespace UniHTN.Editor
         public static CompoundTask CreateCompoundTask(Domain domain, string name, bool saveAssets = false)
         {
             var task = ScriptableObject.CreateInstance<CompoundTask>();
-            task.name = SanitizeFileName(name);
+            task.name = MakeUniqueSubAssetName(domain, name);
             task.methods = new List<ExecuteMethod>();
             Undo.RegisterCreatedObjectUndo(task, "Create Compound Task");
             AddSubAsset(domain, task, saveAssets);
             return task;
+        }
+
+        /// <summary>
+        /// 若把 <paramref name="candidate"/> 加入 <paramref name="fromOwner"/> 的某个 Method，
+        /// 是否会在分解图上形成环（Compound → … → 回到 fromOwner）。
+        /// </summary>
+        public static bool WouldCreateDecompositionCycle(CompoundTask fromOwner, BaseTask candidate)
+        {
+            if (fromOwner == null || candidate is not CompoundTask start)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(start, fromOwner))
+            {
+                return true;
+            }
+
+            var stack = new Stack<CompoundTask>();
+            var seen = new HashSet<int>();
+            stack.Push(start);
+            while (stack.Count > 0)
+            {
+                CompoundTask current = stack.Pop();
+                if (!seen.Add(current.GetInstanceID()))
+                {
+                    continue;
+                }
+
+                if (ReferenceEquals(current, fromOwner))
+                {
+                    return true;
+                }
+
+                if (current.methods == null)
+                {
+                    continue;
+                }
+
+                for (int m = 0; m < current.methods.Count; m++)
+                {
+                    ExecuteMethod method = current.methods[m];
+                    if (method?.tasks == null)
+                    {
+                        continue;
+                    }
+
+                    for (int t = 0; t < method.tasks.Count; t++)
+                    {
+                        if (method.tasks[t] is CompoundTask nested)
+                        {
+                            stack.Push(nested);
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Method 子任务是否可接受（非 Root、非自环分解）。</summary>
+        public static bool CanAddTaskToMethod(Domain domain, CompoundTask owner, BaseTask task)
+        {
+            if (owner == null || task == null)
+            {
+                return false;
+            }
+
+            if (domain != null && ReferenceEquals(task, domain.root))
+            {
+                return false;
+            }
+
+            if (task is CompoundTask && WouldCreateDecompositionCycle(owner, task))
+            {
+                return false;
+            }
+
+            return true;
         }
 
         public static List<Type> GetConcretePrimitiveTaskTypes()
@@ -206,7 +285,9 @@ namespace UniHTN.Editor
             }
 
             var task = (PrimitiveTask)ScriptableObject.CreateInstance(concreteType);
-            task.name = SanitizeFileName(string.IsNullOrWhiteSpace(name) ? concreteType.Name : name);
+            task.name = MakeUniqueSubAssetName(
+                domain,
+                string.IsNullOrWhiteSpace(name) ? concreteType.Name : name);
             task.preconditions = new List<ulong>();
             task.effects = new List<Effect>();
             Undo.RegisterCreatedObjectUndo(task, "Create Primitive Task");
@@ -224,7 +305,9 @@ namespace UniHTN.Editor
             }
 
             var sensor = (Sensor)ScriptableObject.CreateInstance(concreteType);
-            sensor.name = SanitizeFileName(string.IsNullOrWhiteSpace(name) ? concreteType.Name : name);
+            sensor.name = MakeUniqueSubAssetName(
+                domain,
+                string.IsNullOrWhiteSpace(name) ? concreteType.Name : name);
             sensor.worldKeys = new List<uint>();
             Undo.RegisterCreatedObjectUndo(sensor, "Create Sensor");
             AddSubAsset(domain, sensor);
@@ -351,6 +434,12 @@ namespace UniHTN.Editor
             }
 
             string safe = SanitizeFileName(newName);
+            if (obj is BaseTask || obj is Sensor)
+            {
+                Domain ownerDomain = FindDomainOf(obj);
+                safe = MakeUniqueSubAssetName(ownerDomain, safe, exclude: obj);
+            }
+
             if (obj.name == safe)
             {
                 return;
@@ -414,7 +503,7 @@ namespace UniHTN.Editor
             }
 
             BaseTask copy = UnityEngine.Object.Instantiate(task);
-            copy.name = SanitizeFileName(task.name + "_Copy");
+            copy.name = MakeUniqueSubAssetName(domain, task.name + "_Copy");
             Undo.RegisterCreatedObjectUndo(copy, "Duplicate Task");
             AddSubAsset(domain, copy);
             return copy;
@@ -428,7 +517,7 @@ namespace UniHTN.Editor
             }
 
             Sensor copy = UnityEngine.Object.Instantiate(sensor);
-            copy.name = SanitizeFileName(sensor.name + "_Copy");
+            copy.name = MakeUniqueSubAssetName(domain, sensor.name + "_Copy");
             Undo.RegisterCreatedObjectUndo(copy, "Duplicate Sensor");
             AddSubAsset(domain, copy);
 
@@ -642,6 +731,117 @@ namespace UniHTN.Editor
             }
 
             EditorUtility.SetDirty(domain);
+        }
+
+        /// <summary>
+        /// 同一 Domain 下 Task 与 Sensor 名称唯一；冲突时自动追加 _1、_2…
+        /// </summary>
+        public static string MakeUniqueSubAssetName(
+            Domain domain,
+            string desiredName,
+            UnityEngine.Object exclude = null)
+        {
+            string safe = SanitizeFileName(desiredName);
+            HashSet<string> used = CollectUsedSubAssetNames(domain, exclude);
+            if (!used.Contains(safe))
+            {
+                return safe;
+            }
+
+            for (int i = 1; i < 10000; i++)
+            {
+                string candidate = $"{safe}_{i}";
+                if (!used.Contains(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return $"{safe}_{Guid.NewGuid():N}".Substring(0, Math.Min(24, safe.Length + 9));
+        }
+
+        private static HashSet<string> CollectUsedSubAssetNames(Domain domain, UnityEngine.Object exclude)
+        {
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            if (domain == null)
+            {
+                return used;
+            }
+
+            List<BaseTask> tasks = CollectTasks(domain);
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                BaseTask task = tasks[i];
+                if (task == null || ReferenceEquals(task, exclude))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(task.name))
+                {
+                    used.Add(task.name);
+                }
+            }
+
+            if (domain.sensors != null)
+            {
+                for (int i = 0; i < domain.sensors.Count; i++)
+                {
+                    Sensor sensor = domain.sensors[i];
+                    if (sensor == null || ReferenceEquals(sensor, exclude))
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrEmpty(sensor.name))
+                    {
+                        used.Add(sensor.name);
+                    }
+                }
+            }
+
+            // sensors 列表可能漏项：再扫一遍同路径子资产
+            string path = AssetDatabase.GetAssetPath(domain);
+            if (!string.IsNullOrEmpty(path))
+            {
+                UnityEngine.Object[] all = AssetDatabase.LoadAllAssetsAtPath(path);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    UnityEngine.Object asset = all[i];
+                    if (asset == null || ReferenceEquals(asset, exclude) || ReferenceEquals(asset, domain))
+                    {
+                        continue;
+                    }
+
+                    if ((asset is BaseTask || asset is Sensor) && !string.IsNullOrEmpty(asset.name))
+                    {
+                        used.Add(asset.name);
+                    }
+                }
+            }
+
+            return used;
+        }
+
+        public static Domain FindDomainOf(UnityEngine.Object obj)
+        {
+            if (obj == null)
+            {
+                return null;
+            }
+
+            if (obj is Domain domain)
+            {
+                return domain;
+            }
+
+            string path = AssetDatabase.GetAssetPath(obj);
+            if (string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
+
+            return AssetDatabase.LoadAssetAtPath<Domain>(path);
         }
 
         private static string SanitizeFileName(string name)

@@ -10,26 +10,8 @@ namespace UniHTN.Editor
     /// </summary>
     public static class HtnDesignIO
     {
-        /// <summary>与 <see cref="WorldKeyEditor.JsonPath"/> 同目录。</summary>
-        public static string DesignFolder
-        {
-            get
-            {
-                string folder = Path.GetDirectoryName(WorldKeyEditor.JsonPath);
-                if (string.IsNullOrEmpty(folder))
-                {
-                    string projectRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-                    folder = Path.Combine(projectRoot, "HTN");
-                }
-
-                if (!Directory.Exists(folder))
-                {
-                    Directory.CreateDirectory(folder);
-                }
-
-                return folder.Replace('\\', '/');
-            }
-        }
+        /// <summary>与 <see cref="HtnPaths.Folder"/> 相同：项目根下 HTN/。</summary>
+        public static string DesignFolder => HtnPaths.Folder;
 
         public static string MakeUniquePath(string domainName)
         {
@@ -95,20 +77,7 @@ namespace UniHTN.Editor
                 return "(unsaved)";
             }
 
-            absolutePath = absolutePath.Replace('\\', '/');
-            string folder = DesignFolder;
-            if (absolutePath.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-            {
-                return "HTN/" + absolutePath.Substring(folder.Length).TrimStart('/');
-            }
-
-            string project = Directory.GetParent(Application.dataPath)!.FullName.Replace('\\', '/');
-            if (absolutePath.StartsWith(project, StringComparison.OrdinalIgnoreCase))
-            {
-                return absolutePath.Substring(project.Length).TrimStart('/');
-            }
-
-            return absolutePath;
+            return HtnPaths.ToDisplayPath(absolutePath);
         }
 
         private static string Sanitize(string name)

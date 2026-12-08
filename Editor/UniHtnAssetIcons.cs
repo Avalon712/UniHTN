@@ -1,17 +1,21 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace UniHTN.Editor
 {
     /// <summary>
     /// 覆盖 Domain / Task / Sensor 在 Project 窗口中的默认 SO 图标。
-    /// 图标目录相对本脚本定位（同级 Icon/），不依赖 Package 路径写法。
+    /// Project 窗口使用脚本上的 MonoImporter 图标；Inspector 再用 SetIconForObject。
     /// </summary>
     [InitializeOnLoad]
     public static class UniHtnAssetIcons
     {
         private static string _iconFolder;
+        private static bool _iconsImported;
         private static Texture2D _domain;
         private static Texture2D _compound;
         private static Texture2D _primitive;
@@ -20,8 +24,8 @@ namespace UniHTN.Editor
 
         static UniHtnAssetIcons()
         {
-            EditorApplication.projectWindowItemOnGUI += OnProjectWindowItemGui;
-            EditorApplication.delayCall += Warmup;
+            EditorApplication.delayCall += ApplyAllDomainIcons;
+            EditorApplication.projectChanged += ApplyAllDomainIcons;
         }
 
         public static Texture2D DomainIcon => Load(ref _domain, "Domain.png");
@@ -41,6 +45,25 @@ namespace UniHTN.Editor
             if (icon != null)
             {
                 EditorGUIUtility.SetIconForObject(asset, icon);
+            }
+        }
+
+        public static void ApplyIconsAtPath(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath))
+            {
+                return;
+            }
+
+            Object[] all = AssetDatabase.LoadAllAssetsAtPath(assetPath);
+            if (all == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < all.Length; i++)
+            {
+                ApplyIcon(all[i]);
             }
         }
 
@@ -109,51 +132,104 @@ namespace UniHTN.Editor
             return null;
         }
 
-        private static void Warmup()
+        private static void ApplyAllDomainIcons()
         {
+            EnsureIconsImported();
             _ = DomainIcon;
             _ = CompoundIcon;
             _ = PrimitiveIcon;
             _ = MethodIcon;
             _ = SensorIcon;
 
+            SetScriptIcon(typeof(Domain), DomainIcon);
+            SetScriptIcon(typeof(CompoundTask), CompoundIcon);
+
+            List<Type> primitives = DomainAssetService.GetConcretePrimitiveTaskTypes();
+            for (int i = 0; i < primitives.Count; i++)
+            {
+                SetScriptIcon(primitives[i], PrimitiveIcon);
+            }
+
+            List<Type> sensors = DomainAssetService.GetConcreteSensorTypes();
+            for (int i = 0; i < sensors.Count; i++)
+            {
+                SetScriptIcon(sensors[i], SensorIcon);
+            }
+
             string[] domains = AssetDatabase.FindAssets("t:Domain");
             for (int i = 0; i < domains.Length; i++)
             {
-                string path = AssetDatabase.GUIDToAssetPath(domains[i]);
-                Object[] all = AssetDatabase.LoadAllAssetsAtPath(path);
-                for (int j = 0; j < all.Length; j++)
-                {
-                    ApplyIcon(all[j]);
-                }
+                ApplyIconsAtPath(AssetDatabase.GUIDToAssetPath(domains[i]));
             }
         }
 
-        private static void OnProjectWindowItemGui(string guid, Rect selectionRect)
+        /// <summary>Project 窗口的 SO 图标来自脚本，不看 SetIconForObject。</summary>
+        private static void SetScriptIcon(Type type, Texture2D icon)
         {
-            if (Event.current.type != EventType.Repaint)
+            if (type == null || icon == null)
             {
                 return;
             }
 
-            string path = AssetDatabase.GUIDToAssetPath(guid);
-            if (string.IsNullOrEmpty(path))
+            MonoScript script = FindScript(type);
+            if (script == null)
             {
                 return;
             }
 
-            Object main = AssetDatabase.LoadMainAssetAtPath(path);
-            Texture2D icon = GetIconFor(main);
-            if (icon == null)
+            string path = AssetDatabase.GetAssetPath(script);
+            if (AssetImporter.GetAtPath(path) is not MonoImporter importer)
             {
                 return;
             }
 
-            Rect iconRect = selectionRect.height > 20f
-                ? new Rect(selectionRect.x, selectionRect.y, selectionRect.height, selectionRect.height)
-                : new Rect(selectionRect.x, selectionRect.y, 16f, 16f);
+            string want = AssetDatabase.GetAssetPath(icon);
+            Texture2D current = importer.GetIcon();
+            string have = current != null ? AssetDatabase.GetAssetPath(current) : null;
+            if (string.Equals(have, want, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
 
-            GUI.DrawTexture(iconRect, icon, ScaleMode.ScaleToFit);
+            importer.SetIcon(icon);
+            importer.SaveAndReimport();
+        }
+
+        private static MonoScript FindScript(Type type)
+        {
+            string[] guids = AssetDatabase.FindAssets(type.Name + " t:MonoScript");
+            for (int i = 0; i < guids.Length; i++)
+            {
+                MonoScript script = AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(guids[i]));
+                if (script != null && script.GetClass() == type)
+                {
+                    return script;
+                }
+            }
+
+            return null;
+        }
+
+        private static void EnsureIconsImported()
+        {
+            if (_iconsImported)
+            {
+                return;
+            }
+
+            _iconsImported = true;
+            string folder = GetIconFolder();
+            if (string.IsNullOrEmpty(folder))
+            {
+                return;
+            }
+
+            AssetDatabase.ImportAsset(folder, ImportAssetOptions.ImportRecursive);
+            _domain = null;
+            _compound = null;
+            _primitive = null;
+            _method = null;
+            _sensor = null;
         }
 
         private static Texture2D Load(ref Texture2D cache, string fileName)
@@ -171,6 +247,55 @@ namespace UniHTN.Editor
 
             cache = AssetDatabase.LoadAssetAtPath<Texture2D>(folder + "/" + fileName);
             return cache;
+        }
+
+        private sealed class Postprocessor : AssetPostprocessor
+        {
+            private static void OnPostprocessAllAssets(
+                string[] importedAssets,
+                string[] deletedAssets,
+                string[] movedAssets,
+                string[] movedFromAssetPaths)
+            {
+                if (importedAssets != null)
+                {
+                    for (int i = 0; i < importedAssets.Length; i++)
+                    {
+                        TryApply(importedAssets[i]);
+                    }
+                }
+
+                if (movedAssets != null)
+                {
+                    for (int i = 0; i < movedAssets.Length; i++)
+                    {
+                        TryApply(movedAssets[i]);
+                    }
+                }
+            }
+
+            private static void TryApply(string path)
+            {
+                if (string.IsNullOrEmpty(path))
+                {
+                    return;
+                }
+
+                if (AssetDatabase.LoadMainAssetAtPath(path) is Domain
+                    || AssetDatabase.LoadAssetAtPath<Domain>(path) != null)
+                {
+                    Object[] all = AssetDatabase.LoadAllAssetsAtPath(path);
+                    if (all == null)
+                    {
+                        return;
+                    }
+
+                    for (int i = 0; i < all.Length; i++)
+                    {
+                        ApplyIcon(all[i]);
+                    }
+                }
+            }
         }
     }
 }

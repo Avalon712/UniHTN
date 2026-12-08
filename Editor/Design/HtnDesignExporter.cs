@@ -130,8 +130,12 @@ namespace UniHTN.Editor
                         continue;
                     }
 
-                    PrimitiveTask task = DomainAssetService.CreatePrimitiveTask(domain, p.name, primType, saveAssets: false);
-                    task.name = string.IsNullOrWhiteSpace(p.name) ? p.id : p.name;
+                    string primName = string.IsNullOrWhiteSpace(p.name) ? p.id : p.name;
+                    PrimitiveTask task = DomainAssetService.CreatePrimitiveTask(
+                        domain,
+                        primName,
+                        primType,
+                        saveAssets: false);
                     task.preconditions = PackConditions(p.preconditions, result.KeyMap);
                     task.effects = PackEffects(p.effects, result.KeyMap);
                     idToTask[p.id] = task;
@@ -153,7 +157,12 @@ namespace UniHTN.Editor
                     if (defaultRoot != null && c.id == doc.rootId)
                     {
                         compound = defaultRoot;
-                        compound.name = string.IsNullOrWhiteSpace(c.name) ? "Root" : c.name;
+                        string rootName = string.IsNullOrWhiteSpace(c.name) ? "Root" : c.name;
+                        compound.name = DomainAssetService.MakeUniqueSubAssetName(
+                            domain,
+                            rootName,
+                            exclude: compound);
+                        EditorUtility.SetDirty(compound);
                     }
                     else
                     {

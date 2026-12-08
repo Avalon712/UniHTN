@@ -246,9 +246,10 @@ namespace UniHTN.Editor
             EditorGUI.EndDisabledGroup();
 
             EditorGUI.BeginChangeCheck();
-            op = DrawOperatorPopup(opRect, op);
-            if (EditorGUI.EndChangeCheck())
+            EOperator nextOp = DrawOperatorPopup(opRect, dataType, op);
+            if (EditorGUI.EndChangeCheck() || nextOp != op)
             {
+                op = nextOp;
                 changed = true;
             }
 
@@ -295,7 +296,7 @@ namespace UniHTN.Editor
             return WorldKeyPopupGUI.Draw(rect, stableKey, current, options, used, out selectedType);
         }
 
-        private static readonly EOperator[] OperatorValues =
+        private static readonly EOperator[] NumericOperators =
         {
             EOperator.Equal,
             EOperator.NotEqual,
@@ -305,7 +306,7 @@ namespace UniHTN.Editor
             EOperator.GreaterOrEqual
         };
 
-        private static readonly string[] OperatorSymbols =
+        private static readonly string[] NumericOperatorSymbols =
         {
             "==",
             "!=",
@@ -315,21 +316,66 @@ namespace UniHTN.Editor
             ">="
         };
 
-        private static EOperator DrawOperatorPopup(Rect rect, EOperator current)
+        private static readonly EOperator[] BoolOperators =
         {
-            int selected = 0;
-            for (int i = 0; i < OperatorValues.Length; i++)
+            EOperator.Equal,
+            EOperator.NotEqual
+        };
+
+        private static readonly string[] BoolOperatorSymbols =
+        {
+            "==",
+            "!="
+        };
+
+        private static void GetOperatorsForType(
+            EDataType dataType,
+            out EOperator[] values,
+            out string[] symbols)
+        {
+            if (dataType == EDataType.Bool)
             {
-                if (OperatorValues[i] == current)
+                values = BoolOperators;
+                symbols = BoolOperatorSymbols;
+                return;
+            }
+
+            values = NumericOperators;
+            symbols = NumericOperatorSymbols;
+        }
+
+        private static EOperator ClampOperator(EDataType dataType, EOperator op)
+        {
+            GetOperatorsForType(dataType, out EOperator[] values, out _);
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (values[i] == op)
+                {
+                    return op;
+                }
+            }
+
+            return EOperator.Equal;
+        }
+
+        private static EOperator DrawOperatorPopup(Rect rect, EDataType dataType, EOperator current)
+        {
+            GetOperatorsForType(dataType, out EOperator[] values, out string[] symbols);
+            current = ClampOperator(dataType, current);
+
+            int selected = 0;
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (values[i] == current)
                 {
                     selected = i;
                     break;
                 }
             }
 
-            int next = EditorGUI.Popup(rect, selected, OperatorSymbols);
-            next = Mathf.Clamp(next, 0, OperatorValues.Length - 1);
-            return OperatorValues[next];
+            int next = EditorGUI.Popup(rect, selected, symbols);
+            next = Mathf.Clamp(next, 0, values.Length - 1);
+            return values[next];
         }
 
         private static int DrawTypedValue(Rect rect, EDataType type, int raw)

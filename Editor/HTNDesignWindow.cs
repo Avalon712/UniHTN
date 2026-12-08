@@ -55,6 +55,7 @@ namespace UniHTN.Editor
 
         private static readonly string[] DataTypeNames = Enum.GetNames(typeof(EDataType));
         private static readonly string[] OpNames = { "==", "!=", "<", "<=", ">", ">=" };
+        private static readonly string[] BoolOpNames = { "==", "!=" };
         private static readonly string[] EffectTypeNames = Enum.GetNames(typeof(EEffectType));
 
         [MenuItem("UniHTN/HTN Design")]
@@ -800,9 +801,16 @@ namespace UniHTN.Editor
                 HtnDesignCondition c = list[i];
                 EditorGUILayout.BeginHorizontal();
                 c.key = DrawWorldKeyPopup(c.key);
-                int op = Mathf.Max(0, Array.IndexOf(OpNames, c.op));
-                op = EditorGUILayout.Popup(op, OpNames, GUILayout.Width(52f));
-                c.op = OpNames[op];
+                string[] ops = IsBoolWorldKey(c.key) ? BoolOpNames : OpNames;
+                int op = Mathf.Max(0, Array.IndexOf(ops, c.op));
+                if (Array.IndexOf(ops, c.op) < 0)
+                {
+                    op = 0;
+                    c.op = ops[0];
+                }
+
+                op = EditorGUILayout.Popup(op, ops, GUILayout.Width(52f));
+                c.op = ops[op];
                 c.value = EditorGUILayout.TextField(c.value, GUILayout.Width(72f));
                 if (GUILayout.Button("✕", GUILayout.Width(24f)))
                 {
@@ -1093,6 +1101,43 @@ namespace UniHTN.Editor
             }
 
             return string.Empty;
+        }
+
+        private bool IsBoolWorldKey(string keyPath)
+        {
+            if (string.IsNullOrEmpty(keyPath) || _doc?.worldKeyTags == null)
+            {
+                return false;
+            }
+
+            int dot = keyPath.IndexOf('.');
+            if (dot <= 0 || dot >= keyPath.Length - 1)
+            {
+                return false;
+            }
+
+            string tagName = keyPath.Substring(0, dot);
+            string keyName = keyPath.Substring(dot + 1);
+            for (int t = 0; t < _doc.worldKeyTags.Count; t++)
+            {
+                HtnDesignTag tag = _doc.worldKeyTags[t];
+                if (tag == null || tag.name != tagName || tag.keys == null)
+                {
+                    continue;
+                }
+
+                for (int k = 0; k < tag.keys.Count; k++)
+                {
+                    if (tag.keys[k] != null
+                        && tag.keys[k].name == keyName
+                        && string.Equals(tag.keys[k].dataType, nameof(EDataType.Bool), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private string DrawWorldKeyPopup(string current)

@@ -23,13 +23,9 @@ namespace UniHTN.Editor
         private const float KeyColumnDividerWidth = 8f;
         private const int KeyColumnCount = 5; // Index / 名称 / 类型 / Value / 引用
         private const int KeyFlexColumn = 1; // 名称列吸收剩余宽度
-        private const string TagPaneWidthPrefsKey = "UniHTN.WorldKeys.TagPaneWidth";
-        private const string AutoSavePrefsKey = "UniHTN.WorldKeys.AutoSave";
-        private const string KeyColumnWidthsPrefsKey = "UniHTN.WorldKeys.KeyColumnWidths.v4";
-
         private static readonly float[] KeyColumnMinWidths = { 48f, 100f, 88f, 108f, 48f };
         private static readonly float[] KeyColumnDefaultWidths = { 56f, 180f, 100f, 120f, 56f };
-        private static readonly string[] KeyColumnTitles = { "Index", "名称", "类型", "Value", "引用" };
+        private static readonly string[] KeyColumnTitles = { "Index", "Name", "Type", "Value", "Refs" };
 
         private WorldKeyEditor _editor => WorldKeyEditor.Instance;
 
@@ -60,9 +56,11 @@ namespace UniHTN.Editor
 
         private bool _renamingTag;
         private bool _renamingKey;
-        private bool _focusRename;
+        private double _renameFocusUntil;
         private Rect _renameFieldRect;
         private string _renameBuffer = string.Empty;
+        private const string TagRenameControl = "TagRename";
+        private const string KeyRenameControl = "KeyRename";
 
         private string _status = string.Empty;
         private MessageType _statusType = MessageType.None;
@@ -94,8 +92,9 @@ namespace UniHTN.Editor
             wantsMouseMove = true;
             _contentsReady = false;
             Styles.Ready = false; // 域重载/脚本变更后强制重建，避免脏样式搞乱布局
-            _tagPaneWidth = EditorPrefs.GetFloat(TagPaneWidthPrefsKey, 220f);
-            _autoSave = EditorPrefs.GetBool(AutoSavePrefsKey, true);
+            HtnEditorSettings.Data settings = HtnEditorSettings.Current;
+            _tagPaneWidth = settings.worldKeysTagPaneWidth;
+            _autoSave = settings.worldKeysAutoSave;
             LoadKeyColumnWidths();
             EnsureContents();
             _editor.Load();
@@ -104,8 +103,10 @@ namespace UniHTN.Editor
 
         private void OnDisable()
         {
-            EditorPrefs.SetFloat(TagPaneWidthPrefsKey, _tagPaneWidth);
-            EditorPrefs.SetBool(AutoSavePrefsKey, _autoSave);
+            HtnEditorSettings.Data settings = HtnEditorSettings.Current;
+            settings.worldKeysTagPaneWidth = _tagPaneWidth;
+            settings.worldKeysAutoSave = _autoSave;
+            HtnEditorSettings.Save();
             SaveKeyColumnWidths();
             if (_autoSave)
             {
@@ -124,19 +125,17 @@ namespace UniHTN.Editor
             Vector2 oldIconSize = EditorGUIUtility.GetIconSize();
             EditorGUIUtility.SetIconSize(new Vector2(16f, 16f));
 
-            _reloadContent = IconText("重新加载", "从 JSON 重新加载", "Refresh", "d_Refresh");
-            _refreshRefsContent = IconText("刷新引用", "重新扫描资源引用", "Linked", "d_Linked");
-            _findRefsContent = IconText("查找引用", "查看当前选中 WorldKey 的引用",
+            _reloadContent = IconText("Reload", "Reload from JSON", "Refresh", "d_Refresh");
+            _refreshRefsContent = IconText("Refresh Refs", "Rescan asset references", "Linked", "d_Linked");
+            _findRefsContent = IconText("Find Refs", "Show references of the selected WorldKey",
                 "Search Icon", "d_SearchIcon", "ViewToolZoom", "d_ViewToolZoom");
-            _saveContent = IconText("保存", "保存 JSON", "SaveAs", "d_SaveAs");
-            // 避免 Prefab Icon 这种超大预览图，改用 ScriptableObject 小图标
-            _exportContent = IconText("导出", "导出 WorldKeys.g.cs",
+            _saveContent = IconText("Save", "Save JSON", "SaveAs", "d_SaveAs");
+            _exportContent = IconText("Export", "Export WorldKeys.g.cs",
                 "cs Script Icon", "d_cs Script Icon", "TextAsset Icon", "d_TextAsset Icon");
-            _settingsContent = IconText("设置", "导出与数据路径设置", "Settings", "d_Settings", "d_SettingsIcon");
-            _autoSaveContent = new GUIContent("自动保存", "关闭窗口时自动保存 JSON");
+            _settingsContent = IconText("Settings", "Export and data path settings", "Settings", "d_Settings", "d_SettingsIcon");
+            _autoSaveContent = new GUIContent("Auto Save", "Save JSON automatically when the window closes");
             _viewRefTexture = FindIcon("Search Icon", "d_SearchIcon", "ViewToolZoom", "d_ViewToolZoom");
-            // 仅用于 tooltip，不要带 image，避免 GUI.Label 再画一遍图标
-            _viewRefContent = new GUIContent(string.Empty, "查看引用");
+            _viewRefContent = new GUIContent(string.Empty, "View references");
 
             EditorGUIUtility.SetIconSize(oldIconSize);
             _contentsReady = true;
@@ -202,10 +201,12 @@ namespace UniHTN.Editor
                 Repaint();
             }
 
+            // Enter/Esc 必须在 TextField 绘制前处理，否则会被输入框吃掉
+            HandleRenameKeyboard();
             HandleClickOutsideRename();
             HandleClickOutsideSearch();
+            HandleRenameFocusLoss();
 
-            // 工具栏仍用 GUILayout；其余全部绝对坐标，避免嵌套布局抢宽/错位
             DrawToolbar();
             Rect rest = GUILayoutUtility.GetRect(
                 1f, 10000f, 1f, 10000f,
@@ -276,8 +277,8 @@ namespace UniHTN.Editor
                 EditorGUI.DrawRect(searchRight, Styles.SearchBarBackground);
             }
 
-            DrawSearchBar(searchLeft, ref _tagSearch, ref _tagSearchError, "TagSearch", "搜索 Tag", ref _tagSearchRect);
-            DrawSearchBar(searchRight, ref _keySearch, ref _keySearchError, "KeySearch", "搜索 WorldKey", ref _keySearchRect);
+            DrawSearchBar(searchLeft, ref _tagSearch, ref _tagSearchError, "TagSearch", "Search Tag", ref _tagSearchRect);
+            DrawSearchBar(searchRight, ref _keySearch, ref _keySearchError, "KeySearch", "Search WorldKey", ref _keySearchRect);
             DrawSplitter(splitter);
             DrawTagList(tagList);
             DrawKeyList(keyList);
@@ -306,7 +307,7 @@ namespace UniHTN.Editor
             // 不 Use 事件，让点击继续作用于目标控件
         }
 
-        private void CommitCurrentRename()
+        private void CommitCurrentRename(bool clearKeySelection = false)
         {
             if (_renamingTag)
             {
@@ -320,12 +321,11 @@ namespace UniHTN.Editor
                 KeyDefinition key = FindSelectedKey(tag);
                 if (tag != null && key != null)
                 {
-                    CommitKeyRename(tag, key);
+                    CommitKeyRename(tag, key, clearKeySelection);
                 }
                 else
                 {
-                    _renamingKey = false;
-                    GUI.FocusControl(null);
+                    CancelRename(clearKeySelection);
                 }
             }
         }
@@ -342,13 +342,13 @@ namespace UniHTN.Editor
                 _editor.Load();
                 WorldKeyLookup.Invalidate();
                 SyncSelectionAfterReload();
-                SetStatus("已重新加载。", MessageType.Info);
+                SetStatus("Reloaded.", MessageType.Info);
             }
 
             if (ToolbarButton(_refreshRefsContent))
             {
                 _editor.RefreshReferenceCache();
-                SetStatus("引用已刷新。", MessageType.Info);
+                SetStatus("References refreshed.", MessageType.Info);
             }
 
             if (ToolbarButton(_findRefsContent))
@@ -360,7 +360,7 @@ namespace UniHTN.Editor
             {
                 _editor.Save();
                 WorldKeyLookup.Invalidate();
-                SetStatus("JSON 已保存。", MessageType.Info);
+                SetStatus("JSON saved.", MessageType.Info);
             }
 
             if (ToolbarButton(_exportContent))
@@ -369,7 +369,7 @@ namespace UniHTN.Editor
                 {
                     _editor.Save();
                     WorldKeyLookup.Invalidate();
-                    SetStatus($"已导出 {_editor.ExportPath}", MessageType.Info);
+                    SetStatus($"Exported {_editor.ExportPath}", MessageType.Info);
                 }
                 else
                 {
@@ -389,15 +389,16 @@ namespace UniHTN.Editor
             if (EditorGUI.EndChangeCheck())
             {
                 _autoSave = autoSave;
-                EditorPrefs.SetBool(AutoSavePrefsKey, _autoSave);
-                SetStatus(_autoSave ? "已开启自动保存。" : "已关闭自动保存。", MessageType.Info);
+                HtnEditorSettings.Current.worldKeysAutoSave = _autoSave;
+                HtnEditorSettings.Save();
+                SetStatus(_autoSave ? "Auto Save enabled." : "Auto Save disabled.", MessageType.Info);
             }
 
             if (ToolbarButton(_settingsContent))
             {
                 SettingsWindow.Open(_editor, () =>
                 {
-                    SetStatus($"导出：{_editor.ExportPath}  |  命名空间：{_editor.ExportNamespace}", MessageType.Info);
+                    SetStatus($"Export: {_editor.ExportPath}  |  Namespace: {_editor.ExportNamespace}", MessageType.Info);
                     Repaint();
                 });
             }
@@ -446,13 +447,13 @@ namespace UniHTN.Editor
 
             if (tags.Count == 0)
             {
-                DrawEmptyHintInRect(new Rect(0f, 0f, rowW, 64f), "右键新建 Tag");
+                DrawEmptyHintInRect(new Rect(0f, 0f, rowW, 64f), "Right-click to create Tag");
             }
             else if (visibleCount == 0)
             {
                 DrawEmptyHintInRect(
                     new Rect(0f, 0f, rowW, 64f),
-                    string.IsNullOrEmpty(_tagSearchError) ? "无匹配 Tag" : "正则无效");
+                    string.IsNullOrEmpty(_tagSearchError) ? "No matching Tag" : "Invalid regex");
             }
             else
             {
@@ -483,25 +484,9 @@ namespace UniHTN.Editor
             {
                 Rect field = new Rect(row.x + 6f, row.y + 2f, row.width - 12f, row.height - 4f);
                 _renameFieldRect = TagContentToWindowRect(field);
-                GUI.SetNextControlName("TagRename");
+                GUI.SetNextControlName(TagRenameControl);
                 _renameBuffer = EditorGUI.TextField(field, _renameBuffer, Styles.RenameField);
-                if (_focusRename)
-                {
-                    EditorGUI.FocusTextInControl("TagRename");
-                    _focusRename = false;
-                }
-
-                if (WantConfirmRename())
-                {
-                    CommitTagRename();
-                    Event.current.Use();
-                }
-                else if (WantCancelRename())
-                {
-                    CancelRename();
-                    Event.current.Use();
-                }
-
+                TryFocusRenameControl(TagRenameControl);
                 return;
             }
 
@@ -545,19 +530,19 @@ namespace UniHTN.Editor
         private void ShowTagContextMenu()
         {
             var menu = new GenericMenu();
-            menu.AddItem(new GUIContent("新建 Tag"), false, CreateTagImmediate);
+            menu.AddItem(new GUIContent("New Tag"), false, CreateTagImmediate);
 
             TagDefinition selected = _editor.FindTagById(_selectedTagId);
             if (selected != null)
             {
                 menu.AddSeparator("");
-                menu.AddItem(new GUIContent("重命名"), false, BeginRenameTag);
-                menu.AddItem(new GUIContent("删除"), false, DeleteSelectedTag);
+                menu.AddItem(new GUIContent("Rename"), false, BeginRenameTag);
+                menu.AddItem(new GUIContent("Delete"), false, DeleteSelectedTag);
             }
             else
             {
-                menu.AddDisabledItem(new GUIContent("重命名"));
-                menu.AddDisabledItem(new GUIContent("删除"));
+                menu.AddDisabledItem(new GUIContent("Rename"));
+                menu.AddDisabledItem(new GUIContent("Delete"));
             }
 
             menu.ShowAsContext();
@@ -576,7 +561,7 @@ namespace UniHTN.Editor
 
             if (tag == null)
             {
-                DrawEmptyHintInRect(pane, "在左侧选择 Tag，或右键新建");
+                DrawEmptyHintInRect(pane, "Select a Tag on the left, or right-click to create");
                 HandlePanelContextClick(pane, ShowKeyContextMenu);
                 return;
             }
@@ -611,13 +596,13 @@ namespace UniHTN.Editor
 
             if (keys.Length == 0)
             {
-                DrawEmptyHintInRect(new Rect(0f, 0f, tableW, 64f), "右键新建 WorldKey");
+                DrawEmptyHintInRect(new Rect(0f, 0f, tableW, 64f), "Right-click to create WorldKey");
             }
             else if (visibleCount == 0)
             {
                 DrawEmptyHintInRect(
                     new Rect(0f, 0f, tableW, 64f),
-                    string.IsNullOrEmpty(_keySearchError) ? "无匹配 WorldKey" : "正则无效");
+                    string.IsNullOrEmpty(_keySearchError) ? "No matching WorldKey" : "Invalid regex");
             }
             else
             {
@@ -652,8 +637,27 @@ namespace UniHTN.Editor
         private void HandleKeyListBackgroundClick(Rect listRect)
         {
             Event e = Event.current;
-            if (e.type != EventType.MouseDown || e.button != 0 || _renamingKey)
+            if (e.type != EventType.MouseDown || e.button != 0)
             {
+                return;
+            }
+
+            // 重命名中点空白：先提交再清除选中
+            if (_renamingKey)
+            {
+                Rect bodyWhileRename = new Rect(
+                    listRect.x,
+                    listRect.y + KeyHeaderHeight,
+                    listRect.width,
+                    Mathf.Max(0f, listRect.height - KeyHeaderHeight));
+                if (!bodyWhileRename.Contains(e.mousePosition) || _renameFieldRect.Contains(e.mousePosition))
+                {
+                    return;
+                }
+
+                CommitCurrentRename(clearKeySelection: true);
+                e.Use();
+                Repaint();
                 return;
             }
 
@@ -673,7 +677,14 @@ namespace UniHTN.Editor
                 return;
             }
 
+            // 点在某行上时由 DrawKeyRow 消费；此处仅处理未被消费的空白点击
+            if (e.type != EventType.MouseDown)
+            {
+                return;
+            }
+
             _selectedKeyIndex = -1;
+            GUI.FocusControl(null);
             e.Use();
             Repaint();
         }
@@ -712,29 +723,13 @@ namespace UniHTN.Editor
             {
                 // nameRect 在 ScrollView 内容坐标，点外结束编辑用窗口坐标
                 _renameFieldRect = ContentToWindowRect(nameRect);
-                GUI.SetNextControlName("KeyRename");
+                GUI.SetNextControlName(KeyRenameControl);
                 _renameBuffer = EditorGUI.TextField(nameRect, _renameBuffer, Styles.RenameField);
-                if (_focusRename)
-                {
-                    EditorGUI.FocusTextInControl("KeyRename");
-                    _focusRename = false;
-                }
+                TryFocusRenameControl(KeyRenameControl);
 
                 GUI.Label(typeRect, key.DataType.ToString(), Styles.KeyCellMuted);
                 GUI.Label(valueRect, $"0x{packed:X6}", Styles.KeyCellMono);
                 GUI.Label(refsRect, refs.ToString(), Styles.KeyCellMuted);
-
-                if (WantConfirmRename())
-                {
-                    CommitKeyRename(tag, key);
-                    Event.current.Use();
-                }
-                else if (WantCancelRename())
-                {
-                    CancelRename();
-                    Event.current.Use();
-                }
-
                 return;
             }
 
@@ -789,7 +784,7 @@ namespace UniHTN.Editor
         private void LoadKeyColumnWidths()
         {
             _keyColumnWidths = new float[KeyColumnCount];
-            string raw = EditorPrefs.GetString(KeyColumnWidthsPrefsKey, string.Empty);
+            string raw = HtnEditorSettings.Current.worldKeysColumnWidths;
             string[] parts = string.IsNullOrEmpty(raw) ? null : raw.Split(',');
             for (int i = 0; i < KeyColumnCount; i++)
             {
@@ -820,7 +815,8 @@ namespace UniHTN.Editor
                 return;
             }
 
-            EditorPrefs.SetString(KeyColumnWidthsPrefsKey, string.Join(",", _keyColumnWidths));
+            HtnEditorSettings.Current.worldKeysColumnWidths = string.Join(",", _keyColumnWidths);
+            HtnEditorSettings.Save();
         }
 
         private float[] ComputeKeyColumnWidths(float available)
@@ -995,31 +991,31 @@ namespace UniHTN.Editor
         private void ShowKeyContextMenu()
         {
             var menu = new GenericMenu();
-            menu.AddItem(new GUIContent("新建 WorldKey"), false, CreateKeyImmediate);
+            menu.AddItem(new GUIContent("New WorldKey"), false, CreateKeyImmediate);
 
             TagDefinition tag = _editor.FindTagById(_selectedTagId);
             KeyDefinition key = FindSelectedKey(tag);
             if (key != null)
             {
                 menu.AddSeparator("");
-                menu.AddItem(new GUIContent("重命名"), false, BeginRenameKey);
-                menu.AddItem(new GUIContent("查看引用"), false, () => OpenKeyReferences(tag, key));
+                menu.AddItem(new GUIContent("Rename"), false, BeginRenameKey);
+                menu.AddItem(new GUIContent("View References"), false, () => OpenKeyReferences(tag, key));
 
                 if (!_editor.IsReferenced(tag.id, key.index))
                 {
-                    menu.AddItem(new GUIContent("删除"), false, DeleteSelectedKey);
+                    menu.AddItem(new GUIContent("Delete"), false, DeleteSelectedKey);
                 }
                 else
                 {
                     int refs = _editor.GetReferenceCount(tag.id, key.index);
-                    menu.AddDisabledItem(new GUIContent($"删除（{refs} 处引用）"));
+                    menu.AddDisabledItem(new GUIContent($"Delete ({refs} refs)"));
                 }
             }
             else
             {
-                menu.AddDisabledItem(new GUIContent("重命名"));
-                menu.AddDisabledItem(new GUIContent("查看引用"));
-                menu.AddDisabledItem(new GUIContent("删除"));
+                menu.AddDisabledItem(new GUIContent("Rename"));
+                menu.AddDisabledItem(new GUIContent("View References"));
+                menu.AddDisabledItem(new GUIContent("Delete"));
             }
 
             menu.ShowAsContext();
@@ -1031,7 +1027,7 @@ namespace UniHTN.Editor
             KeyDefinition key = FindSelectedKey(tag);
             if (tag == null || key == null)
             {
-                SetStatus("请先在右栏选中一个 WorldKey。", MessageType.Warning);
+                SetStatus("Select a WorldKey in the right pane first.", MessageType.Warning);
                 return;
             }
 
@@ -1089,7 +1085,7 @@ namespace UniHTN.Editor
 
                     if (_editor.TryChangeDataType(tag.id, key.index, type, out string error))
                     {
-                        SetStatus($"类型已改为 {type}。", MessageType.Info);
+                        SetStatus($"Type changed to {type}.", MessageType.Info);
                     }
                     else
                     {
@@ -1160,7 +1156,7 @@ namespace UniHTN.Editor
             List<WorldKeyReference> refs = _editor.FindReferences(tag.id, key.index);
             _editor.RefreshReferenceCache();
             ReferencesWindow.Open(tag, key, refs);
-            SetStatus($"\"{key.name}\" 共 {refs.Count} 处引用。", MessageType.Info);
+            SetStatus($"\"{key.name}\": {refs.Count} reference(s).", MessageType.Info);
         }
 
         private void DrawSplitter(Rect rect)
@@ -1203,7 +1199,8 @@ namespace UniHTN.Editor
                     {
                         GUIUtility.hotControl = 0;
                         _isResizingSplitter = false;
-                        EditorPrefs.SetFloat(TagPaneWidthPrefsKey, _tagPaneWidth);
+                        HtnEditorSettings.Current.worldKeysTagPaneWidth = _tagPaneWidth;
+                        HtnEditorSettings.Save();
                         e.Use();
                     }
                     break;
@@ -1379,7 +1376,7 @@ namespace UniHTN.Editor
                 EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width, 1f), Styles.SeparatorLine);
             }
 
-            string text = string.IsNullOrEmpty(_status) ? "就绪" : _status;
+            string text = string.IsNullOrEmpty(_status) ? "Ready" : _status;
             Color color = _statusType switch
             {
                 MessageType.Error => new Color(1f, 0.45f, 0.45f),
@@ -1390,7 +1387,7 @@ namespace UniHTN.Editor
 
             Styles.StatusLeft.normal.textColor = color;
             GUI.Label(rect, text, Styles.StatusLeft);
-            GUI.Label(rect, _autoSave ? "自动保存：开" : "自动保存：关", Styles.StatusRight);
+            GUI.Label(rect, _autoSave ? "Auto Save: On" : "Auto Save: Off", Styles.StatusRight);
         }
 
         private float GetClampedTagPaneWidth()
@@ -1443,7 +1440,7 @@ namespace UniHTN.Editor
             _selectedTagId = created.id;
             _selectedKeyIndex = -1;
             BeginRenameTag();
-            SetStatus($"已新建 Tag \"{name}\"。", MessageType.Info);
+            SetStatus($"Created Tag \"{name}\".", MessageType.Info);
             Repaint();
         }
 
@@ -1451,7 +1448,7 @@ namespace UniHTN.Editor
         {
             if (_selectedTagId < 0)
             {
-                SetStatus("请先选择 Tag。", MessageType.Warning);
+                SetStatus("Select a Tag first.", MessageType.Warning);
                 return;
             }
 
@@ -1483,7 +1480,7 @@ namespace UniHTN.Editor
 
             _selectedKeyIndex = created.index;
             BeginRenameKey();
-            SetStatus($"已新建 WorldKey \"{name}\"。", MessageType.Info);
+            SetStatus($"Created WorldKey \"{name}\".", MessageType.Info);
             Repaint();
         }
 
@@ -1569,7 +1566,7 @@ namespace UniHTN.Editor
 
             _renamingKey = false;
             _renamingTag = true;
-            _focusRename = true;
+            _renameFocusUntil = EditorApplication.timeSinceStartup + 0.2;
             _renameBuffer = tag.name;
             Repaint();
         }
@@ -1585,16 +1582,21 @@ namespace UniHTN.Editor
 
             _renamingTag = false;
             _renamingKey = true;
-            _focusRename = true;
+            _renameFocusUntil = EditorApplication.timeSinceStartup + 0.2;
             _renameBuffer = key.name;
             Repaint();
         }
 
-        private void CancelRename()
+        private void CancelRename(bool clearKeySelection = false)
         {
             _renamingTag = false;
             _renamingKey = false;
-            _focusRename = false;
+            _renameFocusUntil = 0;
+            if (clearKeySelection)
+            {
+                _selectedKeyIndex = -1;
+            }
+
             GUI.FocusControl(null);
             Repaint();
         }
@@ -1603,12 +1605,12 @@ namespace UniHTN.Editor
         {
             string name = _renameBuffer.Trim();
             _renamingTag = false;
-            _focusRename = false;
+            _renameFocusUntil = 0;
             GUI.FocusControl(null);
 
             if (_editor.TryRenameTag(_selectedTagId, name, out string error))
             {
-                SetStatus("Tag 已重命名。", MessageType.Info);
+                SetStatus("Tag renamed.", MessageType.Info);
             }
             else
             {
@@ -1618,23 +1620,131 @@ namespace UniHTN.Editor
             Repaint();
         }
 
-        private void CommitKeyRename(TagDefinition tag, KeyDefinition key)
+        private void CommitKeyRename(TagDefinition tag, KeyDefinition key, bool clearSelection = false)
         {
             string name = _renameBuffer.Trim();
             _renamingKey = false;
-            _focusRename = false;
+            _renameFocusUntil = 0;
             GUI.FocusControl(null);
 
             if (_editor.TryRenameWorldKey(tag.id, key.index, name, out string error))
             {
-                SetStatus("WorldKey 已重命名。", MessageType.Info);
+                SetStatus("WorldKey renamed.", MessageType.Info);
             }
             else
             {
                 SetStatus(error, MessageType.Error);
             }
 
+            if (clearSelection)
+            {
+                _selectedKeyIndex = -1;
+            }
+
             Repaint();
+        }
+
+        private void TryFocusRenameControl(string controlName)
+        {
+            if (EditorApplication.timeSinceStartup > _renameFocusUntil)
+            {
+                return;
+            }
+
+            EditorGUI.FocusTextInControl(controlName);
+            GUI.FocusControl(controlName);
+            Repaint();
+        }
+
+        /// <summary>
+        /// Enter/Esc 在 TextField 之前处理，避免被输入框吞掉。
+        /// Enter 确认 Key 重命名后清除选中；Esc 取消并清除选中。
+        /// </summary>
+        private void HandleRenameKeyboard()
+        {
+            if (!_renamingTag && !_renamingKey)
+            {
+                return;
+            }
+
+            Event e = Event.current;
+            if (e.type != EventType.KeyDown)
+            {
+                return;
+            }
+
+            bool isConfirm = e.keyCode == KeyCode.Return
+                             || e.keyCode == KeyCode.KeypadEnter
+                             || e.character == '\n'
+                             || e.character == '\r';
+            bool isCancel = e.keyCode == KeyCode.Escape;
+            if (!isConfirm && !isCancel)
+            {
+                return;
+            }
+
+            if (isConfirm)
+            {
+                if (_renamingKey)
+                {
+                    TagDefinition tag = _editor.FindTagById(_selectedTagId);
+                    KeyDefinition key = FindSelectedKey(tag);
+                    if (tag != null && key != null)
+                    {
+                        CommitKeyRename(tag, key, clearSelection: true);
+                    }
+                    else
+                    {
+                        CancelRename(clearKeySelection: true);
+                    }
+                }
+                else
+                {
+                    CommitTagRename();
+                }
+            }
+            else
+            {
+                CancelRename(clearKeySelection: _renamingKey);
+            }
+
+            e.Use();
+            GUIUtility.keyboardControl = 0;
+            GUI.FocusControl(null);
+            Repaint();
+        }
+
+        /// <summary>焦点转到其它命名控件时提交（宽限期内 / 空焦点忽略，避免 IMGUI 过渡误提交）。</summary>
+        private void HandleRenameFocusLoss()
+        {
+            if (!_renamingTag && !_renamingKey)
+            {
+                return;
+            }
+
+            if (EditorApplication.timeSinceStartup <= _renameFocusUntil)
+            {
+                return;
+            }
+
+            if (Event.current.type != EventType.Layout)
+            {
+                return;
+            }
+
+            string focused = GUI.GetNameOfFocusedControl();
+            if (string.IsNullOrEmpty(focused))
+            {
+                return;
+            }
+
+            string expected = _renamingKey ? KeyRenameControl : TagRenameControl;
+            if (focused == expected)
+            {
+                return;
+            }
+
+            CommitCurrentRename();
         }
 
         private void DeleteSelectedTag()
@@ -1645,7 +1755,7 @@ namespace UniHTN.Editor
                 return;
             }
 
-            if (!EditorUtility.DisplayDialog("删除 Tag", $"确认删除 Tag \"{tag.name}\"？", "删除", "取消"))
+            if (!EditorUtility.DisplayDialog("Delete Tag", $"Delete Tag \"{tag.name}\"?", "Delete", "Cancel"))
             {
                 return;
             }
@@ -1655,7 +1765,7 @@ namespace UniHTN.Editor
             {
                 _selectedTagId = _editor.Tags.Count > 0 ? _editor.Tags[0].id : -1;
                 _selectedKeyIndex = -1;
-                SetStatus($"已删除 Tag \"{name}\"。", MessageType.Info);
+                SetStatus($"Deleted Tag \"{name}\".", MessageType.Info);
             }
             else
             {
@@ -1672,7 +1782,7 @@ namespace UniHTN.Editor
                 return;
             }
 
-            if (!EditorUtility.DisplayDialog("删除 WorldKey", $"确认删除 \"{key.name}\"？", "删除", "取消"))
+            if (!EditorUtility.DisplayDialog("Delete WorldKey", $"Delete \"{key.name}\"?", "Delete", "Cancel"))
             {
                 return;
             }
@@ -1686,7 +1796,7 @@ namespace UniHTN.Editor
                     _selectedKeyIndex = -1;
                 }
 
-                SetStatus($"已删除 WorldKey \"{name}\"。", MessageType.Info);
+                SetStatus($"Deleted WorldKey \"{name}\".", MessageType.Info);
             }
             else
             {
@@ -1744,6 +1854,7 @@ namespace UniHTN.Editor
         {
             _renamingTag = false;
             _renamingKey = false;
+            _renameFocusUntil = 0;
             if (_editor.Tags.Count == 0)
             {
                 _selectedTagId = -1;
@@ -1762,7 +1873,7 @@ namespace UniHTN.Editor
         private void HandleShortcuts()
         {
             Event e = Event.current;
-            if (e.type != EventType.KeyDown)
+            if (e.type != EventType.KeyDown || _renamingTag || _renamingKey)
             {
                 return;
             }
@@ -1780,7 +1891,14 @@ namespace UniHTN.Editor
                     e.Use();
                 }
             }
-            else if (e.keyCode == KeyCode.Delete && !_renamingTag && !_renamingKey)
+            else if (e.keyCode == KeyCode.Escape && _selectedKeyIndex >= 0)
+            {
+                _selectedKeyIndex = -1;
+                GUI.FocusControl(null);
+                e.Use();
+                Repaint();
+            }
+            else if (e.keyCode == KeyCode.Delete)
             {
                 if (_selectedKeyIndex >= 0)
                 {
@@ -1793,18 +1911,6 @@ namespace UniHTN.Editor
                     e.Use();
                 }
             }
-        }
-
-        private static bool WantConfirmRename()
-        {
-            Event e = Event.current;
-            return e.type == EventType.KeyDown && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter);
-        }
-
-        private static bool WantCancelRename()
-        {
-            Event e = Event.current;
-            return e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape;
         }
 
         private void SetStatus(string message, MessageType type)
@@ -2076,11 +2182,11 @@ namespace UniHTN.Editor
             public static void Open(TagDefinition tag, KeyDefinition key, List<WorldKeyReference> refs)
             {
                 uint packed = WorldKeyEditor.Pack(tag.id, key.index, key.DataType);
-                var window = GetWindow<ReferencesWindow>(true, "WorldKey 引用", true);
+                var window = GetWindow<ReferencesWindow>(true, "WorldKey References", true);
                 window._title = $"{tag.name}.{key.name}  (0x{packed:X6})";
                 window._refs = refs ?? new List<WorldKeyReference>();
                 window._selected = -1;
-                window.minSize = new Vector2(640f, 320f);
+                window.minSize = new Vector2(760f, 320f);
                 window.ShowUtility();
                 window.Focus();
             }
@@ -2089,7 +2195,7 @@ namespace UniHTN.Editor
             {
                 EditorGUILayout.Space(6f);
                 EditorGUILayout.LabelField(_title, EditorStyles.boldLabel);
-                EditorGUILayout.LabelField($"共 {_refs.Count} 处引用（Condition / Effect / Sensor）", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField($"{_refs.Count} reference(s) (Condition / Effect / Sensor)", EditorStyles.miniLabel);
                 EditorGUILayout.Space(4f);
 
                 Rect header = EditorGUILayout.GetControlRect(false, 20f);
@@ -2104,7 +2210,7 @@ namespace UniHTN.Editor
                 if (_refs.Count == 0)
                 {
                     EditorGUILayout.Space(24f);
-                    EditorGUILayout.LabelField("未找到引用", EditorStyles.centeredGreyMiniLabel);
+                    EditorGUILayout.LabelField("No references found", EditorStyles.centeredGreyMiniLabel);
                 }
 
                 EditorGUILayout.EndScrollView();
@@ -2113,7 +2219,7 @@ namespace UniHTN.Editor
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
                 GUI.enabled = _selected >= 0 && _selected < _refs.Count;
-                if (GUILayout.Button("选中资产", GUILayout.Width(88f)))
+                if (GUILayout.Button("Select Asset", GUILayout.Width(88f)))
                 {
                     PingSelected(select: true);
                 }
@@ -2124,7 +2230,7 @@ namespace UniHTN.Editor
                 }
 
                 GUI.enabled = true;
-                if (GUILayout.Button("关闭", GUILayout.Width(72f)))
+                if (GUILayout.Button("Close", GUILayout.Width(72f)))
                 {
                     Close();
                 }
@@ -2133,15 +2239,34 @@ namespace UniHTN.Editor
                 EditorGUILayout.Space(6f);
             }
 
+            private static void LayoutRefColumns(Rect row, out Rect typeRect, out Rect hostRect, out Rect assetRect, out Rect pathRect)
+            {
+                const float pad = 8f;
+                const float typeW = 72f;
+                const float hostW = 56f;
+                const float gap = 6f;
+                float x = row.x + pad;
+                typeRect = new Rect(x, row.y, typeW, row.height);
+                x += typeW + gap;
+                hostRect = new Rect(x, row.y, hostW, row.height);
+                x += hostW + gap;
+                float remain = Mathf.Max(80f, row.xMax - pad - x);
+                float assetW = remain * 0.55f;
+                float propW = remain - assetW - gap;
+                assetRect = new Rect(x, row.y, assetW, row.height);
+                pathRect = new Rect(assetRect.xMax + gap, row.y, propW, row.height);
+            }
+
             private static void DrawRefHeader(Rect rect)
             {
                 EditorGUI.DrawRect(rect, EditorGUIUtility.isProSkin
                     ? new Color(0.18f, 0.18f, 0.18f)
                     : new Color(0.76f, 0.76f, 0.76f));
-                GUI.Label(new Rect(rect.x + 8f, rect.y, 80f, rect.height), "类型", EditorStyles.miniBoldLabel);
-                GUI.Label(new Rect(rect.x + 96f, rect.y, 70f, rect.height), "宿主", EditorStyles.miniBoldLabel);
-                GUI.Label(new Rect(rect.x + 174f, rect.y, 140f, rect.height), "资产", EditorStyles.miniBoldLabel);
-                GUI.Label(new Rect(rect.x + 322f, rect.y, 280f, rect.height), "属性路径", EditorStyles.miniBoldLabel);
+                LayoutRefColumns(rect, out Rect typeRect, out Rect hostRect, out Rect assetRect, out Rect pathRect);
+                GUI.Label(typeRect, "Type", EditorStyles.miniBoldLabel);
+                GUI.Label(hostRect, "Host", EditorStyles.miniBoldLabel);
+                GUI.Label(assetRect, "Asset Path", EditorStyles.miniBoldLabel);
+                GUI.Label(pathRect, "Property Path", EditorStyles.miniBoldLabel);
             }
 
             private void DrawRefRow(int index, WorldKeyReference reference)
@@ -2157,10 +2282,16 @@ namespace UniHTN.Editor
                     EditorGUI.DrawRect(row, new Color(1f, 1f, 1f, 0.03f));
                 }
 
-                GUI.Label(new Rect(row.x + 8f, row.y, 80f, row.height), reference.KindLabel, EditorStyles.miniLabel);
-                GUI.Label(new Rect(row.x + 96f, row.y, 70f, row.height), reference.HostType, EditorStyles.miniLabel);
-                GUI.Label(new Rect(row.x + 174f, row.y, 140f, row.height), reference.AssetName, EditorStyles.label);
-                GUI.Label(new Rect(row.x + 322f, row.y, row.width - 330f, row.height), reference.PropertyPath, EditorStyles.miniLabel);
+                LayoutRefColumns(row, out Rect typeRect, out Rect hostRect, out Rect assetRect, out Rect pathRect);
+                GUI.Label(typeRect, reference.KindLabel, EditorStyles.miniLabel);
+                GUI.Label(hostRect, reference.HostType, EditorStyles.miniLabel);
+
+                string assetPath = reference.DisplayAssetPath;
+                GUI.Label(assetRect, new GUIContent(assetPath, assetPath), EditorStyles.label);
+                GUI.Label(
+                    pathRect,
+                    new GUIContent(reference.PropertyPath, reference.PropertyPath),
+                    EditorStyles.miniLabel);
 
                 Event e = Event.current;
                 if (e.type == EventType.MouseDown && row.Contains(e.mousePosition))
@@ -2184,15 +2315,32 @@ namespace UniHTN.Editor
                 }
 
                 WorldKeyReference reference = _refs[_selected];
-                if (reference.Asset == null)
+                UnityEngine.Object asset = reference.Asset;
+                if (asset == null && !string.IsNullOrEmpty(reference.AssetPath))
+                {
+                    asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(reference.AssetPath);
+                }
+
+                if (asset == null)
                 {
                     return;
                 }
 
-                EditorGUIUtility.PingObject(reference.Asset);
+                // Domain 子资产：先 Ping 主资产再 Ping 子资产，确保 Project 窗口展开定位
+                if (!string.IsNullOrEmpty(reference.AssetPath) && !AssetDatabase.IsMainAsset(asset))
+                {
+                    UnityEngine.Object main = AssetDatabase.LoadMainAssetAtPath(reference.AssetPath);
+                    if (main != null)
+                    {
+                        EditorGUIUtility.PingObject(main);
+                    }
+                }
+
+                EditorUtility.FocusProjectWindow();
+                EditorGUIUtility.PingObject(asset);
                 if (select)
                 {
-                    Selection.activeObject = reference.Asset;
+                    Selection.activeObject = asset;
                 }
             }
         }
@@ -2210,7 +2358,7 @@ namespace UniHTN.Editor
 
             public static void Open(WorldKeyEditor editor, Action onChanged)
             {
-                var window = GetWindow<SettingsWindow>(true, "World Keys 设置", true);
+                var window = GetWindow<SettingsWindow>(true, "World Keys Settings", true);
                 window._editor = editor;
                 window._onChanged = onChanged;
                 window._exportPath = editor.ExportPath;
@@ -2231,18 +2379,18 @@ namespace UniHTN.Editor
                 }
 
                 EditorGUILayout.Space(10f);
-                EditorGUILayout.LabelField("导出设置", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Export Settings", EditorStyles.boldLabel);
                 EditorGUILayout.Space(4f);
 
                 EditorGUILayout.BeginHorizontal();
                 EditorGUI.BeginChangeCheck();
-                _exportPath = EditorGUILayout.TextField("导出路径", _exportPath);
+                _exportPath = EditorGUILayout.TextField("Export Path", _exportPath);
                 if (EditorGUI.EndChangeCheck())
                 {
                     ApplyPath(_exportPath);
                 }
 
-                if (GUILayout.Button("浏览…", GUILayout.Width(64f)))
+                if (GUILayout.Button("Browse…", GUILayout.Width(64f)))
                 {
                     Browse();
                 }
@@ -2256,7 +2404,7 @@ namespace UniHTN.Editor
                     GUI.backgroundColor = new Color(1f, 0.55f, 0.55f);
                 }
 
-                _exportNamespace = EditorGUILayout.TextField("命名空间", _exportNamespace);
+                _exportNamespace = EditorGUILayout.TextField("Namespace", _exportNamespace);
                 GUI.backgroundColor = old;
                 if (EditorGUI.EndChangeCheck())
                 {
@@ -2270,7 +2418,7 @@ namespace UniHTN.Editor
 
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("重置为默认", GUILayout.Width(96f)))
+                if (GUILayout.Button("Reset Defaults", GUILayout.Width(96f)))
                 {
                     ApplyPath(WorldKeyEditor.DefaultExportPath);
                     ApplyNamespace(WorldKeyEditor.DefaultNamespace);
@@ -2279,18 +2427,18 @@ namespace UniHTN.Editor
                 EditorGUILayout.EndHorizontal();
 
                 EditorGUILayout.Space(10f);
-                EditorGUILayout.LabelField("数据文件（固定路径，不可修改）", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Data File (fixed path)", EditorStyles.boldLabel);
                 EditorGUI.BeginDisabledGroup(true);
                 EditorGUILayout.TextField(WorldKeyEditor.JsonPath);
                 EditorGUI.EndDisabledGroup();
 
                 EditorGUILayout.BeginHorizontal();
-                if (GUILayout.Button("在资源管理器中显示", GUILayout.Width(140f)))
+                if (GUILayout.Button("Show in Explorer", GUILayout.Width(140f)))
                 {
                     RevealJson();
                 }
 
-                if (GUILayout.Button("复制路径", GUILayout.Width(80f)))
+                if (GUILayout.Button("Copy Path", GUILayout.Width(80f)))
                 {
                     EditorGUIUtility.systemCopyBuffer = WorldKeyEditor.JsonPath;
                 }
@@ -2299,13 +2447,13 @@ namespace UniHTN.Editor
 
                 EditorGUILayout.Space(10f);
                 EditorGUILayout.HelpBox(
-                    $"JSON 固定保存在项目根目录 HTN/WorldKeys.json。\n上限：Tag ≤ {WorldKeyEditor.MaxTagCount}，每个 Tag 的 Key ≤ {WorldKeyEditor.MaxKeysPerTag}\n默认命名空间：{WorldKeyEditor.DefaultNamespace}",
+                    $"JSON is stored at project root HTN/WorldKeys.json.\nLimits: Tag ≤ {WorldKeyEditor.MaxTagCount}, Keys/Tag ≤ {WorldKeyEditor.MaxKeysPerTag}\nDefault namespace: {WorldKeyEditor.DefaultNamespace}",
                     MessageType.Info);
 
                 GUILayout.FlexibleSpace();
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("关闭", GUILayout.Width(80f)))
+                if (GUILayout.Button("Close", GUILayout.Width(80f)))
                 {
                     Close();
                 }
@@ -2317,7 +2465,7 @@ namespace UniHTN.Editor
             private void Browse()
             {
                 string absolute = EditorUtility.SaveFilePanel(
-                    "导出 WorldKeys.g.cs",
+                    "Export WorldKeys.g.cs",
                     Application.dataPath,
                     "WorldKeys.g.cs",
                     "cs");
@@ -2329,7 +2477,7 @@ namespace UniHTN.Editor
                 string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
                 if (!absolute.StartsWith(projectRoot, StringComparison.OrdinalIgnoreCase))
                 {
-                    EditorUtility.DisplayDialog("路径无效", "导出路径必须位于项目目录内。", "确定");
+                    EditorUtility.DisplayDialog("Invalid Path", "Export path must be inside the project.", "OK");
                     return;
                 }
 

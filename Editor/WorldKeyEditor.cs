@@ -53,14 +53,7 @@ namespace UniHTN.Editor
 
         public IReadOnlyList<TagDefinition> Tags => _database.Tags;
 
-        public static string JsonPath
-        {
-            get
-            {
-                string projectRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-                return Path.Combine(projectRoot, "HTN", "WorldKeys.json");
-            }
-        }
+        public static string JsonPath => HtnPaths.WorldKeysJson;
 
         public static uint Pack(int tag, int index, EDataType dataType)
         {
@@ -1368,6 +1361,32 @@ namespace UniHTN.Editor
         public string AssetPath = string.Empty;
         public string PropertyPath = string.Empty;
         public UnityEngine.Object Asset;
+
+        /// <summary>
+        /// Assets 下路径；Domain 子资产显示为 <c>Assets/.../Domain.asset/SubName</c>。
+        /// </summary>
+        public string DisplayAssetPath
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(AssetPath))
+                {
+                    return AssetName ?? string.Empty;
+                }
+
+                if (Asset != null && AssetDatabase.IsMainAsset(Asset))
+                {
+                    return AssetPath;
+                }
+
+                if (!string.IsNullOrEmpty(AssetName))
+                {
+                    return $"{AssetPath}/{AssetName}";
+                }
+
+                return AssetPath;
+            }
+        }
 
         public string KindLabel
         {

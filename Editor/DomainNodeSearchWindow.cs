@@ -44,34 +44,31 @@ namespace UniHTN.Editor
                 ? graph.PendingLinkKind
                 : DomainGraphView.PortLinkKind.MethodOut;
 
-            // —— 已有原子任务（不含复合，避免递归环）——
-            tree.Add(new SearchTreeGroupEntry(new GUIContent("Existing Primitive Tasks"), 1));
             List<BaseTask> existing = graph != null
                 ? graph.GetLinkableExistingTasks(sourceId, kind)
                 : new List<BaseTask>();
 
-            if (existing.Count == 0)
+            var primitives = new List<BaseTask>();
+            var compounds = new List<BaseTask>();
+            for (int i = 0; i < existing.Count; i++)
             {
-                tree.Add(new SearchTreeEntry(new GUIContent("(none)"))
+                BaseTask task = existing[i];
+                if (task is PrimitiveTask)
                 {
-                    level = 2,
-                    userData = null
-                });
-            }
-            else
-            {
-                for (int i = 0; i < existing.Count; i++)
+                    primitives.Add(task);
+                }
+                else if (task is CompoundTask)
                 {
-                    BaseTask task = existing[i];
-                    tree.Add(new SearchTreeEntry(new GUIContent(task.name, UniHtnAssetIcons.PrimitiveIcon))
-                    {
-                        level = 2,
-                        userData = NodeSearchChoice.Existing(task)
-                    });
+                    compounds.Add(task);
                 }
             }
 
-            // —— 新建原子任务（Method 下不提供复合，避免递归）——
+            tree.Add(new SearchTreeGroupEntry(new GUIContent("Existing Primitive Tasks"), 1));
+            AddExistingEntries(tree, primitives, UniHtnAssetIcons.PrimitiveIcon);
+
+            tree.Add(new SearchTreeGroupEntry(new GUIContent("Existing Compound Tasks"), 1));
+            AddExistingEntries(tree, compounds, UniHtnAssetIcons.CompoundIcon);
+
             tree.Add(new SearchTreeGroupEntry(new GUIContent("Create New Primitive Task"), 1));
             List<Type> primitiveTypes = DomainAssetService.GetConcretePrimitiveTaskTypes();
             if (primitiveTypes.Count == 0)
@@ -95,7 +92,37 @@ namespace UniHTN.Editor
                 }
             }
 
+            tree.Add(new SearchTreeGroupEntry(new GUIContent("Create New Compound Task"), 1));
+            tree.Add(new SearchTreeEntry(new GUIContent("CompoundTask", UniHtnAssetIcons.CompoundIcon))
+            {
+                level = 2,
+                userData = NodeSearchChoice.NewCompound()
+            });
+
             return tree;
+        }
+
+        private static void AddExistingEntries(List<SearchTreeEntry> tree, List<BaseTask> tasks, Texture icon)
+        {
+            if (tasks.Count == 0)
+            {
+                tree.Add(new SearchTreeEntry(new GUIContent("(none)"))
+                {
+                    level = 2,
+                    userData = null
+                });
+                return;
+            }
+
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                BaseTask task = tasks[i];
+                tree.Add(new SearchTreeEntry(new GUIContent(task.name, icon))
+                {
+                    level = 2,
+                    userData = NodeSearchChoice.Existing(task)
+                });
+            }
         }
 
         public bool OnSelectEntry(SearchTreeEntry entry, SearchWindowContext context)

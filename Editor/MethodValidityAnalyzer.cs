@@ -11,6 +11,8 @@ namespace UniHTN.Editor
     /// </summary>
     public static class MethodValidityAnalyzer
     {
+        private const double Eps = 1e-12;
+
         public sealed class Issue
         {
             public string CompoundName;
@@ -43,6 +45,9 @@ namespace UniHTN.Editor
         public sealed class TaskSnap
         {
             public string Name;
+            public bool IsCompound;
+            /// <summary>指向 <see cref="Snapshot.Compounds"/> 下标；仅 <see cref="IsCompound"/> 时有效。</summary>
+            public int CompoundIndex = -1;
             public readonly List<CondSnap> Preconditions = new List<CondSnap>();
             public readonly List<EffectSnap> Effects = new List<EffectSnap>();
         }
@@ -78,6 +83,8 @@ namespace UniHTN.Editor
             }
 
             List<BaseTask> tasks = DomainAssetService.CollectTasks(domain);
+            var compoundIndex = new Dictionary<CompoundTask, int>();
+
             for (int i = 0; i < tasks.Count; i++)
             {
                 if (tasks[i] is not CompoundTask compound || compound.methods == null)
@@ -85,7 +92,14 @@ namespace UniHTN.Editor
                     continue;
                 }
 
-                var cSnap = new CompoundSnap { Name = compound.name };
+                compoundIndex[compound] = snap.Compounds.Count;
+                snap.Compounds.Add(new CompoundSnap { Name = compound.name });
+            }
+
+            foreach (KeyValuePair<CompoundTask, int> kv in compoundIndex)
+            {
+                CompoundTask compound = kv.Key;
+                CompoundSnap cSnap = snap.Compounds[kv.Value];
                 for (int m = 0; m < compound.methods.Count; m++)
                 {
                     ExecuteMethod method = compound.methods[m];
@@ -106,29 +120,37 @@ namespace UniHTN.Editor
                         for (int t = 0; t < method.tasks.Count; t++)
                         {
                             BaseTask sub = method.tasks[t];
-                            if (sub is not PrimitiveTask primitive)
+                            if (sub == null)
                             {
-                                if (sub != null)
-                                {
-                                    mSnap.Tasks.Add(new TaskSnap { Name = sub.name + " (non-primitive)" });
-                                }
-
                                 continue;
                             }
 
-                            var tSnap = new TaskSnap { Name = primitive.name };
-                            AddConditions(primitive.preconditions, tSnap.Preconditions);
-                            AddEffects(primitive.effects, tSnap.Effects);
-                            mSnap.Tasks.Add(tSnap);
+                            if (sub is PrimitiveTask primitive)
+                            {
+                                var tSnap = new TaskSnap { Name = primitive.name };
+                                AddConditions(primitive.preconditions, tSnap.Preconditions);
+                                AddEffects(primitive.effects, tSnap.Effects);
+                                mSnap.Tasks.Add(tSnap);
+                                continue;
+                            }
+
+                            if (sub is CompoundTask nested &&
+                                compoundIndex.TryGetValue(nested, out int nestedIndex))
+                            {
+                                mSnap.Tasks.Add(new TaskSnap
+                                {
+                                    Name = nested.name,
+                                    IsCompound = true,
+                                    CompoundIndex = nestedIndex
+                                });
+                                continue;
+                            }
+
+                            mSnap.Tasks.Add(new TaskSnap { Name = sub.name + " (unsupported)" });
                         }
                     }
 
                     cSnap.Methods.Add(mSnap);
-                }
-
-                if (cSnap.Methods.Count > 0)
-                {
-                    snap.Compounds.Add(cSnap);
                 }
             }
 
@@ -148,14 +170,18 @@ namespace UniHTN.Editor
                 CompoundSnap compound = snapshot.Compounds[c];
                 for (int m = 0; m < compound.Methods.Count; m++)
                 {
-                    AnalyzeMethod(compound.Name, compound.Methods[m], issues);
+                    AnalyzeMethod(snapshot, compound.Name, compound.Methods[m], issues);
                 }
             }
 
             return issues;
         }
 
-        private static void AnalyzeMethod(string compoundName, MethodSnap method, List<Issue> issues)
+        private static void AnalyzeMethod(
+            Snapshot snapshot,
+            string compoundName,
+            MethodSnap method,
+            List<Issue> issues)
         {
             if (method.Tasks == null || method.Tasks.Count == 0)
             {
@@ -186,38 +212,185 @@ namespace UniHTN.Editor
                 return;
             }
 
-            for (int t = 0; t < method.Tasks.Count; t++)
+            var expanding = new HashSet<int>();
+            SimulateTasks(
+                snapshot,
+                method.Tasks,
+                ref state,
+                expanding,
+                reportIssues: true,
+                compoundName,
+                method,
+                issues);
+        }
+
+        /// <summary>
+        /// 沿任务序列推进抽象状态。任一步确定失败则返回 false；
+        /// <paramref name="reportIssues"/> 为真时写入 issues，并在首个失败处停止（避免级联噪声）。
+        /// </summary>
+        private static bool SimulateTasks(
+            Snapshot snapshot,
+            List<TaskSnap> tasks,
+            ref AbstractState state,
+            HashSet<int> expandingCompounds,
+            bool reportIssues,
+            string compoundName,
+            MethodSnap method,
+            List<Issue> issues)
+        {
+            if (tasks == null)
             {
-                TaskSnap task = method.Tasks[t];
-                bool canRun = true;
-                if (task.Preconditions.Count > 0)
+                return true;
+            }
+
+            for (int t = 0; t < tasks.Count; t++)
+            {
+                TaskSnap task = tasks[t];
+                if (task.IsCompound)
+                {
+                    if (!TryExpandCompound(
+                            snapshot,
+                            task.CompoundIndex,
+                            state,
+                            expandingCompounds,
+                            out AbstractState joined,
+                            out string expandFail))
+                    {
+                        if (reportIssues && issues != null)
+                        {
+                            issues.Add(new Issue
+                            {
+                                CompoundName = compoundName,
+                                MethodName = method?.Name,
+                                MethodIndex = method?.Index ?? -1,
+                                TaskName = task.Name,
+                                TaskIndex = t,
+                                Message = expandFail
+                                    ?? $"Compound '{task.Name}' can never be decomposed under prior method state."
+                            });
+                        }
+
+                        return false;
+                    }
+
+                    state = joined;
+                    continue;
+                }
+
+                if (task.Preconditions != null && task.Preconditions.Count > 0)
                 {
                     var probe = state.Clone();
                     if (!probe.TryApplyConditions(task.Preconditions, out string conflict))
                     {
-                        canRun = false;
-                        issues.Add(new Issue
+                        if (reportIssues && issues != null)
                         {
-                            CompoundName = compoundName,
-                            MethodName = method.Name,
-                            MethodIndex = method.Index,
-                            TaskName = task.Name,
-                            TaskIndex = t,
-                            Message =
-                                $"Task preconditions can never hold under prior method state: {conflict}"
-                        });
+                            issues.Add(new Issue
+                            {
+                                CompoundName = compoundName,
+                                MethodName = method?.Name,
+                                MethodIndex = method?.Index ?? -1,
+                                TaskName = task.Name,
+                                TaskIndex = t,
+                                Message =
+                                    $"Task preconditions can never hold under prior method state: {conflict}"
+                            });
+                        }
+
+                        return false;
                     }
-                    else
-                    {
-                        state = probe;
-                    }
+
+                    state = probe;
                 }
 
-                // 前置不可能成立则该任务不会执行，不再应用其效果
-                if (canRun)
+                state.ApplyEffects(task.Effects);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 对嵌套 Compound：尝试其所有 Method，成功路径的结束后状态做 Join（上近似，避免误报）。
+        /// 全部 Method 不可行则失败。
+        /// </summary>
+        private static bool TryExpandCompound(
+            Snapshot snapshot,
+            int compoundIndex,
+            AbstractState incoming,
+            HashSet<int> expandingCompounds,
+            out AbstractState joined,
+            out string failReason)
+        {
+            joined = null;
+            failReason = null;
+
+            if (snapshot?.Compounds == null
+                || compoundIndex < 0
+                || compoundIndex >= snapshot.Compounds.Count)
+            {
+                failReason = "Compound reference is missing from snapshot.";
+                return false;
+            }
+
+            if (!expandingCompounds.Add(compoundIndex))
+            {
+                failReason =
+                    $"Compound '{snapshot.Compounds[compoundIndex].Name}' expansion is cyclic.";
+                return false;
+            }
+
+            try
+            {
+                CompoundSnap compound = snapshot.Compounds[compoundIndex];
+                if (compound.Methods == null || compound.Methods.Count == 0)
                 {
-                    state.ApplyEffects(task.Effects);
+                    failReason = $"Compound '{compound.Name}' has no methods.";
+                    return false;
                 }
+
+                var successes = new List<AbstractState>();
+                for (int m = 0; m < compound.Methods.Count; m++)
+                {
+                    MethodSnap method = compound.Methods[m];
+                    AbstractState probe = incoming.Clone();
+                    if (!probe.TryApplyConditions(method.Preconditions, out _))
+                    {
+                        continue;
+                    }
+
+                    if (method.Tasks == null || method.Tasks.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    if (!SimulateTasks(
+                            snapshot,
+                            method.Tasks,
+                            ref probe,
+                            expandingCompounds,
+                            reportIssues: false,
+                            compound.Name,
+                            method,
+                            issues: null))
+                    {
+                        continue;
+                    }
+
+                    successes.Add(probe);
+                }
+
+                if (successes.Count == 0)
+                {
+                    failReason =
+                        $"Compound '{compound.Name}' can never be decomposed under prior method state.";
+                    return false;
+                }
+
+                joined = AbstractState.Join(successes);
+                return true;
+            }
+            finally
+            {
+                expandingCompounds.Remove(compoundIndex);
             }
         }
 
@@ -336,6 +509,52 @@ namespace UniHTN.Editor
                 return copy;
             }
 
+            public static AbstractState Join(List<AbstractState> states)
+            {
+                if (states == null || states.Count == 0)
+                {
+                    return new AbstractState();
+                }
+
+                if (states.Count == 1)
+                {
+                    return states[0].Clone();
+                }
+
+                var keys = new HashSet<uint>();
+                for (int i = 0; i < states.Count; i++)
+                {
+                    foreach (uint key in states[i]._bounds.Keys)
+                    {
+                        keys.Add(key);
+                    }
+                }
+
+                var joined = new AbstractState();
+                foreach (uint key in keys)
+                {
+                    KeyBound acc = null;
+                    for (int i = 0; i < states.Count; i++)
+                    {
+                        if (!states[i]._bounds.TryGetValue(key, out KeyBound bound))
+                        {
+                            // 某路径未约束该 key → Join 为无约束
+                            acc = null;
+                            break;
+                        }
+
+                        acc = acc == null ? bound.Clone() : KeyBound.Join(acc, bound);
+                    }
+
+                    if (acc != null)
+                    {
+                        joined._bounds[key] = acc;
+                    }
+                }
+
+                return joined;
+            }
+
             public bool TryApplyConditions(List<CondSnap> conditions, out string conflict)
             {
                 conflict = null;
@@ -411,27 +630,128 @@ namespace UniHTN.Editor
                 BoolKnown = BoolKnown
             };
 
+            public static KeyBound Join(KeyBound a, KeyBound b)
+            {
+                if (a == null)
+                {
+                    return b?.Clone();
+                }
+
+                if (b == null)
+                {
+                    return a.Clone();
+                }
+
+                var r = new KeyBound { DataType = a.DataType };
+                if (a.Unknown || b.Unknown)
+                {
+                    r.Unknown = true;
+                    r.BoolKnown = -1;
+                    return r;
+                }
+
+                if (a.DataType == EDataType.Bool || b.DataType == EDataType.Bool)
+                {
+                    r.DataType = EDataType.Bool;
+                    if (a.BoolKnown >= 0 && a.BoolKnown == b.BoolKnown)
+                    {
+                        r.BoolKnown = a.BoolKnown;
+                        r.Lo = r.Hi = a.BoolKnown;
+                    }
+                    else
+                    {
+                        r.BoolKnown = -1;
+                    }
+
+                    return r;
+                }
+
+                // 区间并：凸包
+                bool aLoNeg = double.IsNegativeInfinity(a.Lo);
+                bool bLoNeg = double.IsNegativeInfinity(b.Lo);
+                if (aLoNeg || bLoNeg)
+                {
+                    r.Lo = double.NegativeInfinity;
+                    r.LoExclusive = false;
+                }
+                else if (a.Lo < b.Lo - Eps)
+                {
+                    r.Lo = a.Lo;
+                    r.LoExclusive = a.LoExclusive;
+                }
+                else if (b.Lo < a.Lo - Eps)
+                {
+                    r.Lo = b.Lo;
+                    r.LoExclusive = b.LoExclusive;
+                }
+                else
+                {
+                    r.Lo = a.Lo;
+                    r.LoExclusive = a.LoExclusive && b.LoExclusive;
+                }
+
+                bool aHiPos = double.IsPositiveInfinity(a.Hi);
+                bool bHiPos = double.IsPositiveInfinity(b.Hi);
+                if (aHiPos || bHiPos)
+                {
+                    r.Hi = double.PositiveInfinity;
+                    r.HiExclusive = false;
+                }
+                else if (a.Hi > b.Hi + Eps)
+                {
+                    r.Hi = a.Hi;
+                    r.HiExclusive = a.HiExclusive;
+                }
+                else if (b.Hi > a.Hi + Eps)
+                {
+                    r.Hi = b.Hi;
+                    r.HiExclusive = b.HiExclusive;
+                }
+                else
+                {
+                    r.Hi = a.Hi;
+                    r.HiExclusive = a.HiExclusive && b.HiExclusive;
+                }
+
+                return r;
+            }
+
             public bool TryIntersect(CondSnap cond, out string reason)
             {
                 reason = null;
+
+                // 假定条件成立：从 Unknown 收窄为该条件（可继续与同批后续条件求交）
                 if (Unknown)
                 {
-                    // 未知则无法证明矛盾
-                    return true;
+                    Unknown = false;
+                    BoolKnown = -1;
+                    Lo = double.NegativeInfinity;
+                    Hi = double.PositiveInfinity;
+                    LoExclusive = HiExclusive = false;
+                    DataType = cond.DataType;
                 }
 
                 if (cond.DataType == EDataType.Bool)
                 {
+                    DataType = EDataType.Bool;
                     return TryIntersectBool(cond, out reason);
                 }
 
-                // != 只作弱约束：不收紧区间，避免误报
+                DataType = cond.DataType;
+                double v = cond.NumericValue;
+
                 if (cond.Operator == EOperator.NotEqual)
                 {
+                    if (TryGetSingleton(out double known) && NumericallyEqual(known, v, cond.DataType))
+                    {
+                        reason = FormatConflict(cond);
+                        return false;
+                    }
+
+                    // 非单点时不打孔，避免把可满足区间误判为空
                     return true;
                 }
 
-                double v = cond.NumericValue;
                 switch (cond.Operator)
                 {
                     case EOperator.Equal:
@@ -443,6 +763,12 @@ namespace UniHTN.Editor
 
                         Lo = Hi = v;
                         LoExclusive = HiExclusive = false;
+                        if (!IsIntervalNonEmpty())
+                        {
+                            reason = FormatConflict(cond);
+                            return false;
+                        }
+
                         return true;
                     case EOperator.Greater:
                         return TightenLower(v, exclusive: true, cond, out reason);
@@ -471,6 +797,8 @@ namespace UniHTN.Editor
                         }
 
                         BoolKnown = expected ? 1 : 0;
+                        Lo = Hi = BoolKnown;
+                        LoExclusive = HiExclusive = false;
                         return true;
                     case EOperator.NotEqual:
                         if (BoolKnown >= 0 && BoolKnown == (expected ? 1 : 0))
@@ -482,12 +810,15 @@ namespace UniHTN.Editor
                         if (BoolKnown < 0)
                         {
                             BoolKnown = expected ? 0 : 1;
+                            Lo = Hi = BoolKnown;
+                            LoExclusive = HiExclusive = false;
                         }
 
                         return true;
                     default:
                         // 对 bool 的 </> 不常见，视为未知不报错
                         Unknown = true;
+                        BoolKnown = -1;
                         return true;
                 }
             }
@@ -495,12 +826,12 @@ namespace UniHTN.Editor
             private bool TightenLower(double v, bool exclusive, CondSnap cond, out string reason)
             {
                 reason = null;
-                if (v > Lo || (Math.Abs(v - Lo) < 1e-12 && exclusive && !LoExclusive))
+                if (v > Lo || (Approximately(v, Lo) && exclusive && !LoExclusive))
                 {
                     Lo = v;
                     LoExclusive = exclusive;
                 }
-                else if (Math.Abs(v - Lo) < 1e-12 && exclusive)
+                else if (Approximately(v, Lo) && exclusive)
                 {
                     LoExclusive = true;
                 }
@@ -517,12 +848,12 @@ namespace UniHTN.Editor
             private bool TightenUpper(double v, bool exclusive, CondSnap cond, out string reason)
             {
                 reason = null;
-                if (v < Hi || (Math.Abs(v - Hi) < 1e-12 && exclusive && !HiExclusive))
+                if (v < Hi || (Approximately(v, Hi) && exclusive && !HiExclusive))
                 {
                     Hi = v;
                     HiExclusive = exclusive;
                 }
-                else if (Math.Abs(v - Hi) < 1e-12 && exclusive)
+                else if (Approximately(v, Hi) && exclusive)
                 {
                     HiExclusive = true;
                 }
@@ -543,14 +874,43 @@ namespace UniHTN.Editor
                     return false;
                 }
 
-                if (Math.Abs(v - Lo) < 1e-12 && LoExclusive)
+                if (Approximately(v, Lo) && LoExclusive)
                 {
                     return false;
                 }
 
-                if (Math.Abs(v - Hi) < 1e-12 && HiExclusive)
+                if (Approximately(v, Hi) && HiExclusive)
                 {
                     return false;
+                }
+
+                return true;
+            }
+
+            private bool TryGetSingleton(out double value)
+            {
+                value = Lo;
+                if (Unknown || DataType == EDataType.Bool)
+                {
+                    return false;
+                }
+
+                if (!Approximately(Lo, Hi) || LoExclusive || HiExclusive)
+                {
+                    return false;
+                }
+
+                if (IsDiscreteIntegral(DataType))
+                {
+                    long lo = DiscreteLowerInclusive();
+                    long hi = DiscreteUpperInclusive();
+                    if (lo != hi || lo == long.MinValue || hi == long.MaxValue)
+                    {
+                        return false;
+                    }
+
+                    value = lo;
+                    return true;
                 }
 
                 return true;
@@ -563,12 +923,75 @@ namespace UniHTN.Editor
                     return false;
                 }
 
-                if (Math.Abs(Lo - Hi) < 1e-12 && (LoExclusive || HiExclusive))
+                if (Approximately(Lo, Hi) && (LoExclusive || HiExclusive))
                 {
                     return false;
                 }
 
+                if (IsDiscreteIntegral(DataType))
+                {
+                    long lo = DiscreteLowerInclusive();
+                    long hi = DiscreteUpperInclusive();
+                    if (lo == long.MinValue && double.IsNegativeInfinity(Lo) &&
+                        hi == long.MaxValue && double.IsPositiveInfinity(Hi))
+                    {
+                        return true;
+                    }
+
+                    return lo <= hi;
+                }
+
                 return true;
+            }
+
+            private long DiscreteLowerInclusive()
+            {
+                if (double.IsNegativeInfinity(Lo))
+                {
+                    return long.MinValue;
+                }
+
+                // n > Lo → n >= floor(Lo)+1；n >= Lo → n >= ceil(Lo)
+                return LoExclusive
+                    ? (long)Math.Floor(Lo) + 1
+                    : (long)Math.Ceiling(Lo);
+            }
+
+            private long DiscreteUpperInclusive()
+            {
+                if (double.IsPositiveInfinity(Hi))
+                {
+                    return long.MaxValue;
+                }
+
+                // n < Hi → n <= ceil(Hi)-1；n <= Hi → n <= floor(Hi)
+                return HiExclusive
+                    ? (long)Math.Ceiling(Hi) - 1
+                    : (long)Math.Floor(Hi);
+            }
+
+            private static bool IsDiscreteIntegral(EDataType type)
+            {
+                return type == EDataType.Int
+                       || type == EDataType.UInt
+                       || type == EDataType.Short
+                       || type == EDataType.UShort
+                       || type == EDataType.Byte;
+            }
+
+            private static bool Approximately(double a, double b) => Math.Abs(a - b) < Eps;
+
+            /// <summary>Float 对齐运行时 Mathf.Approximately 量级；其余用精确 eps。</summary>
+            private static bool NumericallyEqual(double a, double b, EDataType type)
+            {
+                if (type == EDataType.Float)
+                {
+                    float fa = (float)a;
+                    float fb = (float)b;
+                    return Mathf.Approximately(fa, fb);
+                }
+
+                return Approximately(a, b);
             }
 
             private string FormatConflict(CondSnap cond)
@@ -604,25 +1027,14 @@ namespace UniHTN.Editor
                 switch (fx.Type)
                 {
                     case EEffectType.Set:
-                        Unknown = false;
-                        if (fx.DataType == EDataType.Bool)
-                        {
-                            BoolKnown = fx.BoolOperand ? 1 : 0;
-                            Lo = Hi = fx.BoolOperand ? 1 : 0;
-                            LoExclusive = HiExclusive = false;
-                        }
-                        else
-                        {
-                            BoolKnown = -1;
-                            Lo = Hi = fx.NumericOperand;
-                            LoExclusive = HiExclusive = false;
-                        }
-
+                    case EEffectType.Unsatisfy:
+                        // 运行时 Unsatisfy 与 Set 同为 RawSet(effect)
+                        ApplySet(fx);
                         return;
                     case EEffectType.Add:
                         if (Unknown || fx.DataType == EDataType.Bool)
                         {
-                            Unknown = true;
+                            MarkUnknown();
                             return;
                         }
 
@@ -631,26 +1043,55 @@ namespace UniHTN.Editor
                     case EEffectType.Subtract:
                         if (Unknown || fx.DataType == EDataType.Bool)
                         {
-                            Unknown = true;
+                            MarkUnknown();
                             return;
                         }
 
                         Shift(-fx.NumericOperand);
                         return;
-                    case EEffectType.Unsatisfy:
-                        // 精确值依赖条件，保守标未知
-                        Unknown = true;
-                        BoolKnown = -1;
+                    case EEffectType.Invert:
+                        if (fx.DataType == EDataType.Bool && !Unknown && BoolKnown >= 0)
+                        {
+                            BoolKnown = BoolKnown == 0 ? 1 : 0;
+                            Lo = Hi = BoolKnown;
+                            LoExclusive = HiExclusive = false;
+                            return;
+                        }
+
+                        MarkUnknown();
                         return;
                     default:
-                        // Custom / Invert / Mul / Div / Mod → 未知
-                        Unknown = true;
-                        BoolKnown = -1;
-                        Lo = double.NegativeInfinity;
-                        Hi = double.PositiveInfinity;
-                        LoExclusive = HiExclusive = false;
+                        // Custom / Mul / Div / Mod → 未知
+                        MarkUnknown();
                         return;
                 }
+            }
+
+            private void ApplySet(EffectSnap fx)
+            {
+                Unknown = false;
+                DataType = fx.DataType;
+                if (fx.DataType == EDataType.Bool)
+                {
+                    BoolKnown = fx.BoolOperand ? 1 : 0;
+                    Lo = Hi = BoolKnown;
+                    LoExclusive = HiExclusive = false;
+                }
+                else
+                {
+                    BoolKnown = -1;
+                    Lo = Hi = fx.NumericOperand;
+                    LoExclusive = HiExclusive = false;
+                }
+            }
+
+            private void MarkUnknown()
+            {
+                Unknown = true;
+                BoolKnown = -1;
+                Lo = double.NegativeInfinity;
+                Hi = double.PositiveInfinity;
+                LoExclusive = HiExclusive = false;
             }
 
             private void Shift(double delta)

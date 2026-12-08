@@ -421,8 +421,8 @@ namespace UniHTN.Editor
                 method.name = _methodNameBuffer;
                 node.SetTitleText(method.name);
                 EditorUtility.SetDirty(node.Owner);
-                // 复合节点上的方法出港名也要更新
-                needGraphReload = true;
+                // 只刷新标题/复合出港标签，禁止整图 Rebuild（会丢掉当前选中）
+                needNodeRefresh = true;
             }
 
             _serializedCompound ??= new SerializedObject(node.Owner);
@@ -483,21 +483,30 @@ namespace UniHTN.Editor
             else if (needNodeRefresh)
             {
                 node.RefreshBody();
-                RefreshCompoundMethodPortLabel(node);
+                UpdateOwnerMethodPortLabel(node);
             }
         }
 
-        private static void RefreshCompoundMethodPortLabel(MethodNode node)
+        private static void UpdateOwnerMethodPortLabel(MethodNode node)
         {
             if (node?.Owner == null)
             {
                 return;
             }
 
+            ExecuteMethod method = node.GetMethod();
             DomainEditorWindow[] windows = Resources.FindObjectsOfTypeAll<DomainEditorWindow>();
             for (int w = 0; w < windows.Length; w++)
             {
-                windows[w]?.Repaint();
+                DomainEditorWindow window = windows[w];
+                if (window == null)
+                {
+                    continue;
+                }
+
+                window.UpdateCompoundMethodPortLabel(node.Owner, node.MethodIndex, method?.name);
+                window.RefreshFloatingInspectorTitle();
+                window.Repaint();
             }
         }
 
@@ -530,17 +539,16 @@ namespace UniHTN.Editor
                 }
             }
 
-            var labels = new List<string> { "(添加已有原子任务…)" };
-            var candidates = new List<PrimitiveTask>();
+            var labels = new List<string> { "(添加已有任务…)" };
+            var candidates = new List<BaseTask>();
             for (int i = 0; i < all.Length; i++)
             {
-                // 仅原子任务：Method 下挂复合任务容易递归死循环
-                if (all[i] is not PrimitiveTask pt)
+                if (all[i] is not BaseTask task)
                 {
                     continue;
                 }
 
-                if (domain != null && pt == domain.root)
+                if (!DomainAssetService.CanAddTaskToMethod(domain, node.Owner, task))
                 {
                     continue;
                 }
@@ -550,7 +558,7 @@ namespace UniHTN.Editor
                 {
                     for (int j = 0; j < method.tasks.Count; j++)
                     {
-                        if (method.tasks[j] == pt)
+                        if (method.tasks[j] == task)
                         {
                             already = true;
                             break;
@@ -563,8 +571,9 @@ namespace UniHTN.Editor
                     continue;
                 }
 
-                candidates.Add(pt);
-                labels.Add(pt.name);
+                candidates.Add(task);
+                string prefix = task is CompoundTask ? "C · " : "P · ";
+                labels.Add(prefix + task.name);
             }
 
             EditorGUI.BeginChangeCheck();

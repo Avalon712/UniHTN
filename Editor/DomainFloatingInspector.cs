@@ -13,11 +13,6 @@ namespace UniHTN.Editor
     /// </summary>
     public sealed class DomainFloatingInspector : GraphElement
     {
-        private const string PrefsX = "UniHTN.Domain.Inspector.X";
-        private const string PrefsY = "UniHTN.Domain.Inspector.Y";
-        private const string PrefsW = "UniHTN.Domain.Inspector.W";
-        private const string PrefsH = "UniHTN.Domain.Inspector.H";
-        private const string PrefsCollapsed = "UniHTN.Domain.Inspector.Collapsed";
         private const float DefaultWidth = 340f;
         private const float DefaultHeight = 320f;
         private const float MinWidth = 240f;
@@ -56,8 +51,9 @@ namespace UniHTN.Editor
         public DomainFloatingInspector(DomainNodeInspector inspector)
         {
             _inspector = inspector;
-            _collapsed = EditorPrefs.GetBool(PrefsCollapsed, false);
-            _expandedHeight = EditorPrefs.GetFloat(PrefsH, DefaultHeight);
+            HtnEditorSettings.Data settings = HtnEditorSettings.Current;
+            _collapsed = settings.floatingInspectorCollapsed;
+            _expandedHeight = settings.floatingInspectorH > 1f ? settings.floatingInspectorH : DefaultHeight;
 
             name = "domain-floating-inspector";
             pickingMode = PickingMode.Position;
@@ -90,10 +86,11 @@ namespace UniHTN.Editor
                 styleSheets.Add(sheet);
             }
 
-            float w = EditorPrefs.GetFloat(PrefsW, DefaultWidth);
+            HtnEditorSettings.Data layout = HtnEditorSettings.Current;
+            float w = layout.floatingInspectorW > 1f ? layout.floatingInspectorW : DefaultWidth;
             float h = _collapsed ? CollapsedHeight : _expandedHeight;
-            float x = EditorPrefs.GetFloat(PrefsX, -1f);
-            float y = EditorPrefs.GetFloat(PrefsY, -1f);
+            float x = layout.floatingInspectorX;
+            float y = layout.floatingInspectorY;
             if (x >= 0f && y >= 0f)
             {
                 SetPosition(new Rect(x, y, w, h));
@@ -259,7 +256,8 @@ namespace UniHTN.Editor
                 SetPosition(new Rect(pos.x, pos.y, pos.width, CollapsedHeight));
             }
 
-            EditorPrefs.SetBool(PrefsCollapsed, _collapsed);
+            HtnEditorSettings.Current.floatingInspectorCollapsed = _collapsed;
+            HtnEditorSettings.Save();
             ApplyCollapsedVisuals();
             SaveLayout();
         }
@@ -469,7 +467,9 @@ namespace UniHTN.Editor
                     return;
                 }
 
-                float w = EditorPrefs.GetFloat(PrefsW, DefaultWidth);
+                float w = HtnEditorSettings.Current.floatingInspectorW > 1f
+                    ? HtnEditorSettings.Current.floatingInspectorW
+                    : DefaultWidth;
                 float h = _collapsed ? CollapsedHeight : Mathf.Min(_expandedHeight, ph - 24f);
                 float x = Mathf.Max(8f, pw - w - 16f);
                 float y = 16f;
@@ -503,11 +503,13 @@ namespace UniHTN.Editor
                 return;
             }
 
-            EditorPrefs.SetFloat(PrefsW, pos.width);
-            EditorPrefs.SetFloat(PrefsH, _collapsed ? Mathf.Max(MinHeight, _expandedHeight) : pos.height);
-            EditorPrefs.SetFloat(PrefsX, pos.x);
-            EditorPrefs.SetFloat(PrefsY, pos.y);
-            EditorPrefs.SetBool(PrefsCollapsed, _collapsed);
+            HtnEditorSettings.Data settings = HtnEditorSettings.Current;
+            settings.floatingInspectorW = pos.width;
+            settings.floatingInspectorH = _collapsed ? Mathf.Max(MinHeight, _expandedHeight) : pos.height;
+            settings.floatingInspectorX = pos.x;
+            settings.floatingInspectorY = pos.y;
+            settings.floatingInspectorCollapsed = _collapsed;
+            HtnEditorSettings.Save();
         }
 
         /// <summary>与 Unity 默认 Inspector 窗口背景一致（Pro: #383838 / Personal: #C2C2C2）。</summary>

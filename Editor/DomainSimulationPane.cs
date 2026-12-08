@@ -12,8 +12,6 @@ namespace UniHTN.Editor
     {
         private const float MinRegionH = 80f;
         private const float SplitterH = 5f;
-        private const string WorldHPrefsKey = "UniHTN.Domain.Sim.WorldH";
-        private const string PlanHPrefsKey = "UniHTN.Domain.Sim.PlanH";
 
         private readonly WorldState _world = new WorldState();
         private readonly List<PrimitiveTask> _plan = new List<PrimitiveTask>();
@@ -29,8 +27,9 @@ namespace UniHTN.Editor
 
         public void OnEnable()
         {
-            _worldRegionH = EditorPrefs.GetFloat(WorldHPrefsKey, 220f);
-            _planRegionH = EditorPrefs.GetFloat(PlanHPrefsKey, 180f);
+            HtnEditorSettings.Data settings = HtnEditorSettings.Current;
+            _worldRegionH = settings.simWorldH;
+            _planRegionH = settings.simPlanH;
         }
 
         public void Draw(Domain domain, DomainGraphView graphView, Action<string> setStatus)
@@ -238,8 +237,10 @@ namespace UniHTN.Editor
             else if (e.type == EventType.MouseUp)
             {
                 _draggingSplit = -1;
-                EditorPrefs.SetFloat(WorldHPrefsKey, _worldRegionH);
-                EditorPrefs.SetFloat(PlanHPrefsKey, _planRegionH);
+                HtnEditorSettings.Data settings = HtnEditorSettings.Current;
+                settings.simWorldH = _worldRegionH;
+                settings.simPlanH = _planRegionH;
+                HtnEditorSettings.Save();
                 e.Use();
             }
         }

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace UniHTN.Editor
 {
@@ -279,16 +280,22 @@ namespace UniHTN.Editor
                     float indexW = 22f;
                     EditorGUI.LabelField(new Rect(rect.x, rect.y, indexW, rect.height), index.ToString(), EditorStyles.miniLabel);
 
-                    // 只允许原子任务，禁止拾取/拖入复合任务造成递归
                     Object current = element.objectReferenceValue;
                     Object next = EditorGUI.ObjectField(
                         new Rect(rect.x + indexW, rect.y, rect.width - indexW, rect.height),
                         current,
-                        typeof(PrimitiveTask),
+                        typeof(BaseTask),
                         false);
                     if (next != current)
                     {
-                        element.objectReferenceValue = next is PrimitiveTask or null ? next : current;
+                        var owner = tasks.serializedObject.targetObject as CompoundTask;
+                        Domain domain = FindDomainOf(owner);
+                        if (next == null
+                            || (next is BaseTask task
+                                && DomainAssetService.CanAddTaskToMethod(domain, owner, task)))
+                        {
+                            element.objectReferenceValue = next;
+                        }
                     }
                 },
                 onAddCallback = l =>
@@ -306,6 +313,22 @@ namespace UniHTN.Editor
 
             TaskLists[key] = list;
             return list;
+        }
+
+        private static Domain FindDomainOf(CompoundTask owner)
+        {
+            if (owner == null)
+            {
+                return null;
+            }
+
+            string path = AssetDatabase.GetAssetPath(owner);
+            if (string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
+
+            return AssetDatabase.LoadAssetAtPath<Domain>(path);
         }
 
         private static string FoldKey(SerializedProperty methodsProp, int index)

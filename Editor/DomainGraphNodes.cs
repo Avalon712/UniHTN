@@ -811,6 +811,21 @@ namespace UniHTN.Editor
             return _methodPorts[methodIndex];
         }
 
+        /// <summary>只改端口显示名，不重建 Port（避免断边、丢选中）。</summary>
+        public void UpdateMethodPortLabel(int methodIndex, string methodName)
+        {
+            Port port = GetMethodPort(methodIndex);
+            if (port == null)
+            {
+                return;
+            }
+
+            string label = string.IsNullOrEmpty(methodName) ? $"Method{methodIndex}" : methodName;
+            port.portName = $"{methodIndex + 1}. {label}";
+            port.MarkDirtyRepaint();
+            RefreshPorts();
+        }
+
         public int GetMethodIndex(Port port)
         {
             if (port == null || IsSequencePort(port))

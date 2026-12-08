@@ -13,16 +13,6 @@ namespace UniHTN.Editor
         private const float LeftPaneWidth = 280f;
         private const float RegionSplitterH = 5f;
         private const float MinRegionH = 80f;
-        private const string LastDomainPrefsKey = "UniHTN.Domain.LastPath";
-        private const string InspectorVisiblePrefsKey = "UniHTN.Domain.Inspector.Visible";
-        private const string TaskTabPrefsKey = "UniHTN.Domain.TaskTab";
-        private const string DomainTabPrefsKey = "UniHTN.Domain.DomainTab";
-        private const string LeftPaneTabPrefsKey = "UniHTN.Domain.LeftPaneTab";
-        private const string RegionDomainHPrefsKey = "UniHTN.Domain.Left.DomainH";
-        private const string RegionTaskHPrefsKey = "UniHTN.Domain.Left.TaskH";
-        private const string RegionSensorHPrefsKey = "UniHTN.Domain.Left.SensorH";
-        private const string GraphBgColorPrefsKey = "UniHTN.Domain.Graph.BgColor";
-        private const string ValidityAutoPrefsKey = "UniHTN.Domain.Validity.Auto";
         private const int ValidityIntervalSec = 10;
 
         private enum TaskTab
@@ -82,7 +72,7 @@ namespace UniHTN.Editor
 
         private Object _renameTarget;
         private string _renameBuffer = string.Empty;
-        private bool _focusRename;
+        private double _renameFocusUntil;
         private Rect _renameFieldRect;
         private const string InlineRenameControl = "UniHTN.InlineRename";
 
@@ -104,21 +94,22 @@ namespace UniHTN.Editor
 
         private void OnEnable()
         {
-            string last = EditorPrefs.GetString(LastDomainPrefsKey, string.Empty);
+            HtnEditorSettings.Data settings = HtnEditorSettings.Current;
+            string last = settings.lastDomainPath;
             if (!string.IsNullOrEmpty(last))
             {
                 _domain = AssetDatabase.LoadAssetAtPath<Domain>(last);
             }
 
-            _taskTab = (TaskTab)EditorPrefs.GetInt(TaskTabPrefsKey, 0);
-            _domainTab = (DomainTab)EditorPrefs.GetInt(DomainTabPrefsKey, 0);
-            _leftPaneTab = (LeftPaneTab)EditorPrefs.GetInt(LeftPaneTabPrefsKey, 0);
-            _domainRegionH = EditorPrefs.GetFloat(RegionDomainHPrefsKey, 160f);
-            _taskRegionH = EditorPrefs.GetFloat(RegionTaskHPrefsKey, 200f);
-            _sensorRegionH = EditorPrefs.GetFloat(RegionSensorHPrefsKey, 120f);
+            _taskTab = (TaskTab)settings.taskTab;
+            _domainTab = (DomainTab)settings.domainTab;
+            _leftPaneTab = (LeftPaneTab)settings.leftPaneTab;
+            _domainRegionH = settings.domainRegionH;
+            _taskRegionH = settings.taskRegionH;
+            _sensorRegionH = settings.sensorRegionH;
             _graphBackgroundColor = LoadGraphBackgroundColor();
-            _inspectorVisible = EditorPrefs.GetBool(InspectorVisiblePrefsKey, true);
-            _validityAuto = EditorPrefs.GetBool(ValidityAutoPrefsKey, false);
+            _inspectorVisible = settings.inspectorVisible;
+            _validityAuto = settings.validityAuto;
 
             _worldKeysPane.OnEnable();
             _simulationPane.OnEnable();
@@ -135,6 +126,13 @@ namespace UniHTN.Editor
 
         public void RequestReloadGraph() => ReloadGraph();
 
+        public void UpdateCompoundMethodPortLabel(CompoundTask owner, int methodIndex, string methodName)
+        {
+            _graphView?.UpdateCompoundMethodPortLabel(owner, methodIndex, methodName);
+        }
+
+        public void RefreshFloatingInspectorTitle() => RefreshInspectorTitle();
+
         private void OnDisable()
         {
             Undo.undoRedoPerformed -= OnUndoRedoPerformed;
@@ -144,7 +142,8 @@ namespace UniHTN.Editor
             _graphView?.SaveLayoutNow();
             if (_domain != null)
             {
-                EditorPrefs.SetString(LastDomainPrefsKey, AssetDatabase.GetAssetPath(_domain));
+                HtnEditorSettings.Current.lastDomainPath = AssetDatabase.GetAssetPath(_domain);
+                HtnEditorSettings.Save();
             }
 
             _inspector.Dispose();
@@ -235,7 +234,7 @@ namespace UniHTN.Editor
                 _status = "图结构已更新";
                 Repaint();
             };
-            _inspectorVisible = EditorPrefs.GetBool(InspectorVisiblePrefsKey, true);
+            _inspectorVisible = HtnEditorSettings.Current.inspectorVisible;
             _graphView.AttachFloatingInspector(_inspector);
             _graphView.SetFloatingInspectorVisible(_inspectorVisible);
             right.Add(_graphView);
@@ -343,7 +342,8 @@ namespace UniHTN.Editor
                 GUILayout.Width(88));
             if (EditorGUI.EndChangeCheck())
             {
-                EditorPrefs.SetBool(InspectorVisiblePrefsKey, _inspectorVisible);
+                HtnEditorSettings.Current.inspectorVisible = _inspectorVisible;
+                HtnEditorSettings.Save();
                 _graphView?.SetFloatingInspectorVisible(_inspectorVisible);
             }
 
@@ -397,7 +397,8 @@ namespace UniHTN.Editor
                 GUILayout.Width(56));
             if (EditorGUI.EndChangeCheck())
             {
-                EditorPrefs.SetBool(ValidityAutoPrefsKey, _validityAuto);
+                HtnEditorSettings.Current.validityAuto = _validityAuto;
+                HtnEditorSettings.Save();
                 if (_validityAuto)
                 {
                     _nextValidityTime = EditorApplication.timeSinceStartup + 0.5;
@@ -437,7 +438,7 @@ namespace UniHTN.Editor
 
         private static Color LoadGraphBackgroundColor()
         {
-            string html = EditorPrefs.GetString(GraphBgColorPrefsKey, string.Empty);
+            string html = HtnEditorSettings.Current.graphBgColor;
             if (!string.IsNullOrEmpty(html) && ColorUtility.TryParseHtmlString(html, out Color color))
             {
                 color.a = 1f;
@@ -449,7 +450,8 @@ namespace UniHTN.Editor
 
         private static void SaveGraphBackgroundColor(Color color)
         {
-            EditorPrefs.SetString(GraphBgColorPrefsKey, "#" + ColorUtility.ToHtmlStringRGB(color));
+            HtnEditorSettings.Current.graphBgColor = "#" + ColorUtility.ToHtmlStringRGB(color);
+            HtnEditorSettings.Save();
         }
 
         private void DrawStatus()
@@ -568,6 +570,9 @@ namespace UniHTN.Editor
             _consumedClick = false;
             Event e = Event.current;
 
+            // Enter/Esc 必须在 TextField 之前处理，否则会被输入框吞掉
+            HandleInlineRenameKeyboard();
+
             DrawLeftPaneTabs();
 
             if (_leftPaneTab == LeftPaneTab.WorldKeys)
@@ -674,7 +679,8 @@ namespace UniHTN.Editor
                     if (_leftPaneTab != next)
                     {
                         _leftPaneTab = next;
-                        EditorPrefs.SetInt(LeftPaneTabPrefsKey, (int)_leftPaneTab);
+                        HtnEditorSettings.Current.leftPaneTab = (int)_leftPaneTab;
+                        HtnEditorSettings.Save();
                         if (_leftPaneTab == LeftPaneTab.WorldKeys)
                         {
                             _worldKeysPane.OnEnterTab();
@@ -786,9 +792,11 @@ namespace UniHTN.Editor
 
         private void SaveRegionHeights()
         {
-            EditorPrefs.SetFloat(RegionDomainHPrefsKey, _domainRegionH);
-            EditorPrefs.SetFloat(RegionTaskHPrefsKey, _taskRegionH);
-            EditorPrefs.SetFloat(RegionSensorHPrefsKey, _sensorRegionH);
+            HtnEditorSettings.Data settings = HtnEditorSettings.Current;
+            settings.domainRegionH = _domainRegionH;
+            settings.taskRegionH = _taskRegionH;
+            settings.sensorRegionH = _sensorRegionH;
+            HtnEditorSettings.Save();
         }
 
         private void DrawDomainRegion()
@@ -800,7 +808,8 @@ namespace UniHTN.Editor
             _domainTab = (DomainTab)GUILayout.Toolbar((int)_domainTab, new[] { "Current", "All" });
             if (EditorGUI.EndChangeCheck())
             {
-                EditorPrefs.SetInt(DomainTabPrefsKey, (int)_domainTab);
+                HtnEditorSettings.Current.domainTab = (int)_domainTab;
+                HtnEditorSettings.Save();
                 _consumedClick = true;
             }
 
@@ -981,7 +990,8 @@ namespace UniHTN.Editor
 
             LoadDomain(_allListSelection);
             _domainTab = DomainTab.Current;
-            EditorPrefs.SetInt(DomainTabPrefsKey, (int)_domainTab);
+            HtnEditorSettings.Current.domainTab = (int)_domainTab;
+            HtnEditorSettings.Save();
             _status = $"正在编辑：{_allListSelection.name}";
             _consumedClick = true;
         }
@@ -995,7 +1005,8 @@ namespace UniHTN.Editor
             _taskTab = (TaskTab)GUILayout.Toolbar((int)_taskTab, new[] { "All", "Primitive", "Compound" });
             if (EditorGUI.EndChangeCheck())
             {
-                EditorPrefs.SetInt(TaskTabPrefsKey, (int)_taskTab);
+                HtnEditorSettings.Current.taskTab = (int)_taskTab;
+                HtnEditorSettings.Save();
                 _consumedClick = true;
             }
 
@@ -1155,30 +1166,55 @@ namespace UniHTN.Editor
             GUI.SetNextControlName(InlineRenameControl);
             _renameBuffer = EditorGUI.TextField(rect, _renameBuffer);
 
-            Event e = Event.current;
-            if (e.type == EventType.KeyDown)
-            {
-                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
-                {
-                    ApplyRename();
-                    e.Use();
-                    GUI.FocusControl(null);
-                    Repaint();
-                }
-                else if (e.keyCode == KeyCode.Escape)
-                {
-                    CancelRename();
-                    e.Use();
-                    GUI.FocusControl(null);
-                    Repaint();
-                }
-            }
-
-            if (_focusRename)
+            if (EditorApplication.timeSinceStartup <= _renameFocusUntil)
             {
                 EditorGUI.FocusTextInControl(InlineRenameControl);
-                _focusRename = false;
+                GUI.FocusControl(InlineRenameControl);
+                Repaint();
             }
+        }
+
+        /// <summary>
+        /// Enter 确认重命名并清除选中；Esc 取消并清除选中。
+        /// 须在 TextField 绘制前调用。
+        /// </summary>
+        private void HandleInlineRenameKeyboard()
+        {
+            if (_renameTarget == null)
+            {
+                return;
+            }
+
+            Event e = Event.current;
+            if (e.type != EventType.KeyDown)
+            {
+                return;
+            }
+
+            bool isConfirm = e.keyCode == KeyCode.Return
+                             || e.keyCode == KeyCode.KeypadEnter
+                             || e.character == '\n'
+                             || e.character == '\r';
+            bool isCancel = e.keyCode == KeyCode.Escape;
+            if (!isConfirm && !isCancel)
+            {
+                return;
+            }
+
+            if (isConfirm)
+            {
+                ApplyRename();
+            }
+            else
+            {
+                CancelRename();
+            }
+
+            ClearLeftSelection();
+            e.Use();
+            GUIUtility.keyboardControl = 0;
+            GUI.FocusControl(null);
+            Repaint();
         }
 
         private static void DrawRegionHeader(string title)
@@ -1359,7 +1395,7 @@ namespace UniHTN.Editor
 
             _renameTarget = target;
             _renameBuffer = target.name;
-            _focusRename = true;
+            _renameFocusUntil = EditorApplication.timeSinceStartup + 0.2;
             Repaint();
         }
 
@@ -1367,7 +1403,7 @@ namespace UniHTN.Editor
         {
             _renameTarget = null;
             _renameBuffer = string.Empty;
-            _focusRename = false;
+            _renameFocusUntil = 0;
         }
 
         private void ApplyRename()
@@ -1393,7 +1429,7 @@ namespace UniHTN.Editor
             }
 
             RefreshInspectorTitle();
-            _status = $"已重命名：{name}";
+            _status = $"Renamed: {name}";
         }
 
         private void ContextDuplicate()
@@ -1550,7 +1586,8 @@ namespace UniHTN.Editor
             if (_domain != null)
             {
                 DomainAssetService.EnsureDefaultRoot(_domain);
-                EditorPrefs.SetString(LastDomainPrefsKey, AssetDatabase.GetAssetPath(_domain));
+                HtnEditorSettings.Current.lastDomainPath = AssetDatabase.GetAssetPath(_domain);
+                HtnEditorSettings.Save();
                 UniHtnAssetIcons.ApplyIcon(_domain);
                 if (_domain.root != null)
                 {

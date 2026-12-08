@@ -5,8 +5,10 @@ Unity 分层任务网络（HTN）框架。用 **WorldKey / Domain / Primitive / 
 - **Unity**：2022.3+
 - **包名**：`org.avalon712.unihtn`
 - **仓库**：[https://github.com/Avalon712/UniHTN.git](https://github.com/Avalon712/UniHTN.git)
-- **数据根目录**（与 Assets 分离）：项目根下的 `HTN/`
+- **数据根目录**（与 Assets 分离）：项目根下的 `HTN/`（框架相关数据唯一目录，不使用 EditorPrefs）
   - `HTN/WorldKeys.json` — 全局 WorldKey 定义
+  - `HTN/EditorSettings.json` — 编辑器 UI / Domain 资产目录等工程设置
+  - `HTN/DomainGraphLayouts.json` — Domain 图布局
   - `HTN/*.htn.json` — HTN Design 抽象设计文档（可给 AI 生成）
 
 ---

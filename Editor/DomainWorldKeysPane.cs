@@ -15,8 +15,6 @@ namespace UniHTN.Editor
         private const float MinTagRegionH = 72f;
         private const float DefaultTagRegionH = 140f;
         private const float SplitterH = 5f;
-        private const string TagHeightPrefsPrefix = "UniHTN.Domain.WorldKeys.TagH.";
-        private const string TagFoldPrefsPrefix = "UniHTN.Domain.WorldKeys.TagFold.";
         private const string InlineRenameControl = "UniHTN.WorldKeys.InlineRename";
 
         private enum RenameKind
@@ -729,7 +727,7 @@ namespace UniHTN.Editor
             }
             else if (e.type == EventType.MouseUp)
             {
-                EditorPrefs.SetFloat(TagHeightPrefsPrefix + _draggingTagId, GetTagHeight(_draggingTagId));
+                HtnEditorSettings.SetTagRegionHeight(_draggingTagId, GetTagHeight(_draggingTagId));
                 _draggingTagId = -1;
                 e.Use();
             }
@@ -775,7 +773,7 @@ namespace UniHTN.Editor
                 return h;
             }
 
-            h = EditorPrefs.GetFloat(TagHeightPrefsPrefix + tagId, DefaultTagRegionH);
+            h = HtnEditorSettings.GetTagRegionHeight(tagId, DefaultTagRegionH);
             _tagHeights[tagId] = h;
             return h;
         }
@@ -792,7 +790,7 @@ namespace UniHTN.Editor
                 return v;
             }
 
-            v = EditorPrefs.GetBool(TagFoldPrefsPrefix + tagId, defaultValue);
+            v = HtnEditorSettings.GetTagFolded(tagId, defaultValue);
             _tagFoldouts[tagId] = v;
             return v;
         }
@@ -805,7 +803,7 @@ namespace UniHTN.Editor
             }
 
             _tagFoldouts[tagId] = value;
-            EditorPrefs.SetBool(TagFoldPrefsPrefix + tagId, value);
+            HtnEditorSettings.SetTagFolded(tagId, value);
         }
 
         private Vector2 GetTagScroll(int tagId)

@@ -40,12 +40,64 @@ namespace UniHTN.Editor
             string path = AssetDatabase.GetAssetPath(target);
             return string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<Domain>(path);
         }
+
+        /// <summary>绘制除跳过字段外的其余可见属性（与 Domain Editor 一致）。</summary>
+        public static void DrawRemainingProperties(Object target, params string[] skipNames)
+        {
+            if (target == null)
+            {
+                return;
+            }
+
+            var so = new SerializedObject(target);
+            so.Update();
+            SerializedProperty iterator = so.GetIterator();
+            bool enterChildren = true;
+            while (iterator.NextVisible(enterChildren))
+            {
+                enterChildren = false;
+                bool skip = false;
+                for (int i = 0; i < skipNames.Length; i++)
+                {
+                    if (iterator.name == skipNames[i])
+                    {
+                        skip = true;
+                        break;
+                    }
+                }
+
+                if (skip)
+                {
+                    continue;
+                }
+
+                EditorGUILayout.PropertyField(iterator, true);
+            }
+
+            so.ApplyModifiedProperties();
+        }
     }
 
     [CustomEditor(typeof(Domain))]
     [CanEditMultipleObjects]
     public sealed class DomainInspector : UnityEditor.Editor
     {
+        private void OnEnable()
+        {
+            UniHtnAssetIcons.ApplyIcon(target);
+            if (target is Domain domain)
+            {
+                UniHtnAssetIcons.ApplyIcon(domain.root);
+                if (domain.sensors != null)
+                {
+                    for (int i = 0; i < domain.sensors.Count; i++)
+                    {
+                        UniHtnAssetIcons.ApplyIcon(domain.sensors[i]);
+                    }
+                }
+            }
+        }
+
         public override void OnInspectorGUI()
         {
             if (UniHtnEditContext.AllowEdit)
@@ -83,6 +135,8 @@ namespace UniHTN.Editor
     [CanEditMultipleObjects]
     public sealed class CompoundTaskEditor : UnityEditor.Editor
     {
+        private void OnEnable() => UniHtnAssetIcons.ApplyIcon(target);
+
         public override void OnInspectorGUI()
         {
             if (UniHtnEditContext.AllowEdit)
@@ -108,23 +162,8 @@ namespace UniHTN.Editor
             SerializedProperty methods = serializedObject.FindProperty("methods");
             if (methods != null)
             {
-                if (UniHtnEditContext.AllowEdit)
-                {
-                    ExecuteMethodListGUI.DrawLayout(methods);
-                }
-                else
-                {
-                    EditorGUILayout.LabelField($"Methods ({methods.arraySize})", EditorStyles.boldLabel);
-                    for (int i = 0; i < methods.arraySize; i++)
-                    {
-                        SerializedProperty element = methods.GetArrayElementAtIndex(i);
-                        SerializedProperty nameProp = element.FindPropertyRelative("name");
-                        SerializedProperty tasksProp = element.FindPropertyRelative("tasks");
-                        string label = nameProp != null ? nameProp.stringValue : $"Method{i}";
-                        int taskCount = tasksProp != null && tasksProp.isArray ? tasksProp.arraySize : 0;
-                        EditorGUILayout.LabelField($"  {i}. {label}  ·  {taskCount} task(s)");
-                    }
-                }
+                // 与 Domain Editor 相同：Method 内 Condition / Task 列表规则一致
+                ExecuteMethodListGUI.DrawLayout(methods);
             }
 
             serializedObject.ApplyModifiedProperties();
@@ -135,18 +174,57 @@ namespace UniHTN.Editor
     [CanEditMultipleObjects]
     public sealed class PrimitiveTaskEditor : UnityEditor.Editor
     {
+        private void OnEnable() => UniHtnAssetIcons.ApplyIcon(target);
+
         public override void OnInspectorGUI()
         {
-            if (UniHtnEditContext.AllowEdit)
+            if (!UniHtnEditContext.AllowEdit)
             {
-                DrawDefaultInspector();
+                UniHtnReadonlyInspectorUtil.DrawOpenButton(target);
+                EditorGUI.BeginDisabledGroup(true);
+                DrawBody();
+                EditorGUI.EndDisabledGroup();
                 return;
             }
 
-            UniHtnReadonlyInspectorUtil.DrawOpenButton(target);
-            EditorGUI.BeginDisabledGroup(true);
-            DrawDefaultInspector();
-            EditorGUI.EndDisabledGroup();
+            DrawBody();
+        }
+
+        private void DrawBody()
+        {
+            if (target is ScriptableObject soTarget)
+            {
+                EditorGUI.BeginDisabledGroup(true);
+                EditorGUILayout.ObjectField(
+                    "Script",
+                    MonoScript.FromScriptableObject(soTarget),
+                    typeof(MonoScript),
+                    false);
+                EditorGUI.EndDisabledGroup();
+            }
+
+            serializedObject.Update();
+
+            SerializedProperty pre = serializedObject.FindProperty("preconditions");
+            if (pre != null)
+            {
+                ListConditionDrawer.DrawLayout(pre);
+            }
+
+            SerializedProperty effects = serializedObject.FindProperty("effects");
+            if (effects != null)
+            {
+                EffectListDrawer.DrawLayout(effects);
+            }
+
+            serializedObject.ApplyModifiedProperties();
+
+            EditorGUILayout.Space(6);
+            UniHtnReadonlyInspectorUtil.DrawRemainingProperties(
+                target,
+                "m_Script",
+                "preconditions",
+                "effects");
         }
     }
 
@@ -154,18 +232,50 @@ namespace UniHTN.Editor
     [CanEditMultipleObjects]
     public sealed class SensorEditor : UnityEditor.Editor
     {
+        private void OnEnable() => UniHtnAssetIcons.ApplyIcon(target);
+
         public override void OnInspectorGUI()
         {
-            if (UniHtnEditContext.AllowEdit)
+            if (!UniHtnEditContext.AllowEdit)
             {
-                DrawDefaultInspector();
+                UniHtnReadonlyInspectorUtil.DrawOpenButton(target);
+                EditorGUI.BeginDisabledGroup(true);
+                DrawBody();
+                EditorGUI.EndDisabledGroup();
                 return;
             }
 
-            UniHtnReadonlyInspectorUtil.DrawOpenButton(target);
-            EditorGUI.BeginDisabledGroup(true);
-            DrawDefaultInspector();
-            EditorGUI.EndDisabledGroup();
+            DrawBody();
+        }
+
+        private void DrawBody()
+        {
+            if (target is ScriptableObject soTarget)
+            {
+                EditorGUI.BeginDisabledGroup(true);
+                EditorGUILayout.ObjectField(
+                    "Script",
+                    MonoScript.FromScriptableObject(soTarget),
+                    typeof(MonoScript),
+                    false);
+                EditorGUI.EndDisabledGroup();
+            }
+
+            serializedObject.Update();
+
+            SerializedProperty keys = serializedObject.FindProperty("worldKeys");
+            if (keys != null)
+            {
+                ListWorldKeyDrawer.DrawLayout(keys);
+            }
+
+            serializedObject.ApplyModifiedProperties();
+
+            EditorGUILayout.Space(6);
+            UniHtnReadonlyInspectorUtil.DrawRemainingProperties(
+                target,
+                "m_Script",
+                "worldKeys");
         }
     }
 
