@@ -26,7 +26,6 @@ namespace UniHTN.Editor
         private bool _draggingSplit;
         private string _agentSearch = string.Empty;
         private string _worldSearch = string.Empty;
-        private string _status = "Enter Play Mode to inspect agents.";
         private double _nextLiveRepaint;
         private int _worldGroupCount;
 
@@ -59,7 +58,6 @@ namespace UniHTN.Editor
                 _selected = null;
                 _agents.Clear();
                 _blackboardViews.Clear();
-                _status = "Enter Play Mode to inspect agents.";
             }
 
             Repaint();
@@ -67,7 +65,7 @@ namespace UniHTN.Editor
 
         private void OnEditorUpdate()
         {
-            if (!EditorApplication.isPlaying || EditorApplication.isPaused)
+            if (!EditorApplication.isPlaying)
             {
                 return;
             }
@@ -100,7 +98,6 @@ namespace UniHTN.Editor
             DrawRightPane();
             EditorGUILayout.EndHorizontal();
 
-            DrawStatusBar();
             HandleSplitterDrag(body);
         }
 
@@ -128,24 +125,82 @@ namespace UniHTN.Editor
         private void DrawToolbar()
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            DrawPlaybackButtons();
+            GUILayout.Space(6f);
             if (GUILayout.Button("Refresh", EditorStyles.toolbarButton, GUILayout.Width(70)))
             {
                 RefreshAgents();
             }
 
             GUILayout.FlexibleSpace();
-            if (EditorApplication.isPlaying)
+            bool canToggleAgents = EditorApplication.isPlaying && _agents.Count > 0;
+            using (new EditorGUI.DisabledScope(!canToggleAgents))
             {
-                GUILayout.Label(_agents.Count + " agents", EditorStyles.miniLabel);
-                GUILayout.Space(8f);
+                if (GUILayout.Button(new GUIContent("Enable All", "激活所有 Agent"), EditorStyles.toolbarButton, GUILayout.Width(78)))
+                {
+                    SetAllAgentsEnabled(true);
+                }
+
+                if (GUILayout.Button(new GUIContent("Disable All", "失活所有 Agent"), EditorStyles.toolbarButton, GUILayout.Width(80)))
+                {
+                    SetAllAgentsEnabled(false);
+                }
             }
 
-            GUILayout.Label(
-                EditorApplication.isPlaying
-                    ? (EditorApplication.isPaused ? "Paused" : "Playing")
-                    : "Edit Mode",
-                EditorStyles.miniLabel);
             EditorGUILayout.EndHorizontal();
+        }
+
+        private static void DrawPlaybackButtons()
+        {
+            bool playing = EditorApplication.isPlaying;
+            if (ToolbarToggle("PlayButton", "Play", playing))
+            {
+                EditorApplication.isPlaying = !playing;
+            }
+
+            using (new EditorGUI.DisabledScope(!playing))
+            {
+                bool paused = playing && EditorApplication.isPaused;
+                if (ToolbarToggle("PauseButton", "Pause", paused))
+                {
+                    EditorApplication.isPaused = !EditorApplication.isPaused;
+                }
+
+                if (ToolbarButton("StepButton", "Step"))
+                {
+                    EditorApplication.Step();
+                }
+            }
+        }
+
+        private static bool ToolbarToggle(string iconName, string tooltip, bool on)
+        {
+            GUIContent source = EditorGUIUtility.IconContent(on ? iconName + " On" : iconName);
+            var content = new GUIContent(source != null ? source.image : null, tooltip);
+            return GUILayout.Button(content, EditorStyles.toolbarButton, GUILayout.Width(28));
+        }
+
+        private static bool ToolbarButton(string iconName, string tooltip)
+        {
+            GUIContent source = EditorGUIUtility.IconContent(iconName);
+            var content = new GUIContent(source != null ? source.image : null, tooltip);
+            return GUILayout.Button(content, EditorStyles.toolbarButton, GUILayout.Width(28));
+        }
+
+        private void SetAllAgentsEnabled(bool enabled)
+        {
+            for (int i = 0; i < _agents.Count; i++)
+            {
+                PlanAgent agent = _agents[i];
+                if (agent == null || agent.disposed)
+                {
+                    continue;
+                }
+
+                agent.enabled = enabled;
+            }
+
+            Repaint();
         }
 
         private void RefreshAgents()
@@ -314,7 +369,12 @@ namespace UniHTN.Editor
             Color previous = GUI.color;
             if (!agent.enabled)
             {
-                GUI.color = new Color(1f, 1f, 1f, selected ? 0.75f : 0.45f);
+                if (!selected && Event.current.type == EventType.Repaint)
+                {
+                    EditorGUI.DrawRect(row, new Color(0f, 0f, 0f, 0.35f));
+                }
+
+                GUI.color = new Color(1f, 1f, 1f, selected ? 0.5f : 0.28f);
             }
 
             Texture icon = DomainRowIcon(agent.domain);
@@ -455,7 +515,6 @@ namespace UniHTN.Editor
             Selection.activeGameObject = go;
             EditorGUIUtility.PingObject(go);
             SceneView.lastActiveSceneView?.FrameSelected();
-            _status = $"Focused {go.name}";
         }
 
         private void DrawWorldState(PlanAgent agent)
@@ -841,14 +900,6 @@ namespace UniHTN.Editor
         private static void EndSection()
         {
             EditorGUILayout.EndVertical();
-        }
-
-        private void DrawStatusBar()
-        {
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            GUILayout.Label(_status);
-            GUILayout.FlexibleSpace();
-            EditorGUILayout.EndHorizontal();
         }
 
         private sealed class WorldTagGroup
