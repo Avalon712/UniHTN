@@ -189,7 +189,7 @@ namespace UniHTN.Editor
             {
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.Space(4f);
-                _agentSearch = EditorGUILayout.ToolbarSearchField(_agentSearch);
+                _agentSearch = DrawSearchField(_agentSearch);
                 GUILayout.Space(4f);
                 EditorGUILayout.EndHorizontal();
                 EditorGUILayout.Space(2f);
@@ -445,7 +445,7 @@ namespace UniHTN.Editor
                 ? $"World State ({_worldEntries.Count})"
                 : $"World State ({shown}/{_worldEntries.Count})";
             BeginSection(title);
-            _worldSearch = EditorGUILayout.ToolbarSearchField(_worldSearch);
+            _worldSearch = DrawSearchField(_worldSearch);
 
             if (_worldEntries.Count == 0)
             {
@@ -786,6 +786,28 @@ namespace UniHTN.Editor
             }
 
             EditorGUILayout.EndVertical();
+        }
+
+        private static string DrawSearchField(string value)
+        {
+            value ??= string.Empty;
+            Rect rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.ExpandWidth(true));
+            if (value.Length == 0)
+            {
+                return EditorGUI.TextField(rect, value, EditorStyles.toolbarSearchField) ?? string.Empty;
+            }
+
+            const float cancelWidth = 18f;
+            var field = new Rect(rect.x, rect.y, Mathf.Max(0f, rect.width - cancelWidth), rect.height);
+            var cancel = new Rect(field.xMax, rect.y, cancelWidth, rect.height);
+            string next = EditorGUI.TextField(field, value, EditorStyles.toolbarSearchField) ?? string.Empty;
+            if (GUI.Button(cancel, "×", EditorStyles.miniButton))
+            {
+                next = string.Empty;
+                GUIUtility.keyboardControl = 0;
+            }
+
+            return next;
         }
 
         private static void BeginSection(string title)
