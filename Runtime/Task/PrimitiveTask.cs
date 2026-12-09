@@ -37,6 +37,11 @@ namespace UniHTN
         
         private void WriteEffects(WorldState world)
         {
+            if (effects == null)
+            {
+                return;
+            }
+
             for (int i = 0; i < effects.Count; i++)
             {
                 Effect effect = effects[i];

@@ -69,6 +69,6 @@ namespace UniHTN
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private bool IsInterested(WorldKey key) => _worldKeys.Contains(key.key);
+        private bool IsInterested(WorldKey key) => _worldKeys != null && _worldKeys.Contains(key.key);
     }
 }

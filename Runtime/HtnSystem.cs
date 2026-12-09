@@ -1,7 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.LowLevel;
 
 namespace UniHTN
 {
@@ -10,6 +8,7 @@ namespace UniHTN
         private static Dictionary<int, PlanAgent> _agents;
         private static List<int> _destroyAgents;
         private static List<PlanAgent> _appendingAgents;
+        private static Ticker _ticker;
         private static bool _disposed;
         
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -44,185 +43,42 @@ namespace UniHTN
 #endif
         }
         
-        /// <summary>
-        /// 根节点的 updateDelegate 不会被引擎调用。必须插入某个子系统，并 SetPlayerLoop 写回。
-        /// GetDefaultPlayerLoop 是默认循环的副本，改它也不会影响当前循环。
-        /// </summary>
         private static void InstallTick()
         {
-            PlayerLoopSystem loop = PlayerLoop.GetCurrentPlayerLoop();
-            if (ContainsSystem(loop, typeof(HtnSystem)))
+            if (_ticker != null)
             {
                 return;
             }
 
-            var tick = new PlayerLoopSystem
+            var go = new GameObject(nameof(HtnSystem))
             {
-                type = typeof(HtnSystem),
-                updateDelegate = Tick
+                hideFlags = HideFlags.HideAndDontSave
             };
-
-            bool inserted = InsertAfter(ref loop, typeof(UnityEngine.PlayerLoop.Update.ScriptRunBehaviourUpdate), tick)
-                || AppendTo(ref loop, typeof(UnityEngine.PlayerLoop.Update), tick);
-            if (!inserted)
-            {
-                Debug.LogError("UniHTN 未能把 Tick 插入 PlayerLoop。");
-                return;
-            }
-
-            PlayerLoop.SetPlayerLoop(loop);
+            UnityEngine.Object.DontDestroyOnLoad(go);
+            _ticker = go.AddComponent<Ticker>();
+            _ticker.hideFlags = HideFlags.HideAndDontSave;
         }
 
         private static void RemoveTick()
         {
-            PlayerLoopSystem loop = PlayerLoop.GetCurrentPlayerLoop();
-            if (!RemoveSystem(ref loop, typeof(HtnSystem)))
+            if (_ticker == null)
             {
                 return;
             }
 
-            PlayerLoop.SetPlayerLoop(loop);
+            UnityEngine.Object.Destroy(_ticker.gameObject);
+            _ticker = null;
         }
 
-        private static bool ContainsSystem(PlayerLoopSystem system, Type target)
+        /// <summary>
+        /// 驱动 Tick。不进层级，不进场景，切场景不销毁。
+        /// </summary>
+        private sealed class Ticker : MonoBehaviour
         {
-            PlayerLoopSystem[] list = system.subSystemList;
-            if (list == null)
+            private void LateUpdate()
             {
-                return false;
+                Tick();
             }
-
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (list[i].type == target || ContainsSystem(list[i], target))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool InsertAfter(ref PlayerLoopSystem system, Type target, PlayerLoopSystem tick)
-        {
-            PlayerLoopSystem[] list = system.subSystemList;
-            if (list == null)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (list[i].type != target)
-                {
-                    continue;
-                }
-
-                var next = new PlayerLoopSystem[list.Length + 1];
-                for (int j = 0, w = 0; j < list.Length; j++)
-                {
-                    next[w++] = list[j];
-                    if (j == i)
-                    {
-                        next[w++] = tick;
-                    }
-                }
-
-                system.subSystemList = next;
-                return true;
-            }
-
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (InsertAfter(ref list[i], target, tick))
-                {
-                    system.subSystemList = list;
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool AppendTo(ref PlayerLoopSystem system, Type target, PlayerLoopSystem tick)
-        {
-            PlayerLoopSystem[] list = system.subSystemList;
-            if (list == null)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (list[i].type == target)
-                {
-                    PlayerLoopSystem[] children = list[i].subSystemList;
-                    int count = children == null ? 0 : children.Length;
-                    var next = new PlayerLoopSystem[count + 1];
-                    for (int j = 0; j < count; j++)
-                    {
-                        next[j] = children[j];
-                    }
-
-                    next[count] = tick;
-                    list[i].subSystemList = next;
-                    system.subSystemList = list;
-                    return true;
-                }
-            }
-
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (AppendTo(ref list[i], target, tick))
-                {
-                    system.subSystemList = list;
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool RemoveSystem(ref PlayerLoopSystem system, Type target)
-        {
-            PlayerLoopSystem[] list = system.subSystemList;
-            if (list == null)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (list[i].type != target)
-                {
-                    continue;
-                }
-
-                var next = new PlayerLoopSystem[list.Length - 1];
-                for (int j = 0, w = 0; j < list.Length; j++)
-                {
-                    if (j == i)
-                    {
-                        continue;
-                    }
-
-                    next[w++] = list[j];
-                }
-
-                system.subSystemList = next;
-                return true;
-            }
-
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (RemoveSystem(ref list[i], target))
-                {
-                    system.subSystemList = list;
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private static void Tick()
@@ -231,7 +87,7 @@ namespace UniHTN
 
             foreach (PlanAgent agent in _appendingAgents)
             {
-                _agents.Add(agent.GetHashCode(), agent);
+                _agents.Add(KeyOf(agent.go), agent);
             }
             _appendingAgents.Clear();
             
@@ -246,9 +102,19 @@ namespace UniHTN
                 }
                 
                 //更新状态 - 传感器总是运行
-                foreach (Sensor sensor in agent.domain.sensors)
+                List<Sensor> sensors = agent.domain.sensors;
+                if (sensors != null)
                 {
-                    sensor.UpdateWorldState(agent);
+                    for (int i = 0; i < sensors.Count; i++)
+                    {
+                        Sensor sensor = sensors[i];
+                        if (sensor == null)
+                        {
+                            continue;
+                        }
+
+                        sensor.UpdateWorldState(agent);
+                    }
                 }
                 
                 if(!agent.enabled) continue;
@@ -269,10 +135,12 @@ namespace UniHTN
             _destroyAgents.Clear();
         }
         
+        private static int KeyOf(GameObject go) => go.GetInstanceID();
+
         public static void CreateAgent(Domain domain, GameObject go)
         {
-            if (go is null || domain is null) return;
-            if (_agents.ContainsKey(go.GetHashCode())) return;
+            if (go == null || domain == null || _agents == null) return;
+            if (_agents.ContainsKey(KeyOf(go))) return;
             foreach (PlanAgent agent in _appendingAgents)
             {
                 if (agent.go == go) return;
@@ -282,8 +150,8 @@ namespace UniHTN
 
         public static void DestroyAgent(GameObject go)
         {
-            if(go is null) return;
-            if(_agents.TryGetValue(go.GetHashCode(), out PlanAgent agent))
+            if(go == null || _agents == null) return;
+            if(_agents.TryGetValue(KeyOf(go), out PlanAgent agent))
             {
                 agent.disposed = true;
             }
@@ -307,8 +175,8 @@ namespace UniHTN
         
         public static void DisableAgent(GameObject go)
         {
-            if(go is null) return;
-            if (_agents.TryGetValue(go.GetHashCode(), out PlanAgent agent))
+            if(go == null || _agents == null) return;
+            if (_agents.TryGetValue(KeyOf(go), out PlanAgent agent))
             {
                 agent.enabled = false;
             }
@@ -325,8 +193,8 @@ namespace UniHTN
 
         public static void EnableAgent(GameObject go)
         {
-            if(go is null) return;
-            if (_agents.TryGetValue(go.GetHashCode(), out PlanAgent agent))
+            if(go == null || _agents == null) return;
+            if (_agents.TryGetValue(KeyOf(go), out PlanAgent agent))
             {
                 agent.enabled = true;
             }

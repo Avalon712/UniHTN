@@ -8,12 +8,15 @@ namespace UniHTN
             PrimitiveTask task = agent.plan.Peek();
             
             //检测前置条件
-            foreach (ulong precondition in task.preconditions)
+            if (task.preconditions != null)
             {
-                if (agent.world.Satisfy(new Condition(precondition))) continue;
-                task.FailIfUnsatisfyTaskPrecondition(agent);
-                agent.plan.Clear(); //本次计划失败，需要重新规划
-                return;
+                foreach (ulong precondition in task.preconditions)
+                {
+                    if (agent.world.Satisfy(new Condition(precondition))) continue;
+                    task.FailIfUnsatisfyTaskPrecondition(agent);
+                    agent.plan.Clear(); //本次计划失败，需要重新规划
+                    return;
+                }
             }
 
             ETaskExecuteStatus status = task.Execute(agent);
