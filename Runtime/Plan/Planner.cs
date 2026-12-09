@@ -26,6 +26,7 @@ namespace UniHTN
     {
         private static readonly WorldState PlanningWorld = new WorldState();
         private static readonly List<BaseTask> Agenda = new List<BaseTask>(32);
+        private static int _agendaHead;
         private static readonly List<PrimitiveTask> Result = new List<PrimitiveTask>(32);
         private static readonly List<UndoOp> Undo = new List<UndoOp>(128);
         private static readonly List<MethodPlanStep> MethodTrace = new List<MethodPlanStep>(16);
@@ -78,7 +79,7 @@ namespace UniHTN
 
             ResetScratch();
             world.CopyTo(PlanningWorld);
-            Agenda.Add(domain.root);
+            AgendaPush(domain.root);
 
             bool ok = Search();
             if (ok)
@@ -104,7 +105,7 @@ namespace UniHTN
 
         private static void ResetScratch()
         {
-            Agenda.Clear();
+            AgendaClear();
             Result.Clear();
             Undo.Clear();
             MethodTrace.Clear();
@@ -114,12 +115,12 @@ namespace UniHTN
         /// <summary>SHOP：始终分解 / 执行 agenda 队头。</summary>
         private static bool Search()
         {
-            if (Agenda.Count == 0)
+            if (AgendaCount == 0)
             {
                 return true;
             }
 
-            BaseTask head = Agenda[0];
+            BaseTask head = AgendaHead;
             if (head == null)
             {
                 return false;
@@ -220,15 +221,67 @@ namespace UniHTN
             }
         }
 
-        private static void RemoveHeadWithUndo()
+        private static int AgendaCount => Agenda.Count - _agendaHead;
+
+        private static BaseTask AgendaHead => Agenda[_agendaHead];
+
+        private static void AgendaClear()
         {
-            if (Agenda.Count == 0)
+            Agenda.Clear();
+            _agendaHead = 0;
+        }
+
+        private static void AgendaPush(BaseTask task)
+        {
+            Agenda.Add(task);
+        }
+
+        /// <summary>队头前移，不搬动后面的任务。撤销时再写回这个空位。</summary>
+        private static void AgendaDropHead()
+        {
+            if (AgendaCount == 0)
             {
                 return;
             }
 
-            BaseTask removed = Agenda[0];
-            Agenda.RemoveAt(0);
+            _agendaHead++;
+        }
+
+        private static void AgendaPutHead(BaseTask task)
+        {
+            if (_agendaHead > 0)
+            {
+                _agendaHead--;
+                Agenda[_agendaHead] = task;
+                return;
+            }
+
+            Agenda.Insert(0, task);
+        }
+
+        private static void AgendaRemove(BaseTask task)
+        {
+            for (int i = _agendaHead; i < Agenda.Count; i++)
+            {
+                if (!ReferenceEquals(Agenda[i], task))
+                {
+                    continue;
+                }
+
+                Agenda.RemoveAt(i);
+                return;
+            }
+        }
+
+        private static void RemoveHeadWithUndo()
+        {
+            if (AgendaCount == 0)
+            {
+                return;
+            }
+
+            BaseTask removed = AgendaHead;
+            AgendaDropHead();
             Undo.Add(new UndoOp
             {
                 Type = UndoType.AgendaRemoveHead,
@@ -238,7 +291,7 @@ namespace UniHTN
 
         private static void InsertHeadWithUndo(BaseTask task)
         {
-            Agenda.Insert(0, task);
+            AgendaPutHead(task);
             Undo.Add(new UndoOp
             {
                 Type = UndoType.AgendaInsertHead,
@@ -302,17 +355,17 @@ namespace UniHTN
             switch (op.Type)
             {
                 case UndoType.AgendaRemoveHead:
-                    Agenda.Insert(0, op.Task);
+                    AgendaPutHead(op.Task);
                     break;
 
                 case UndoType.AgendaInsertHead:
-                    if (Agenda.Count > 0 && ReferenceEquals(Agenda[0], op.Task))
+                    if (AgendaCount > 0 && ReferenceEquals(AgendaHead, op.Task))
                     {
-                        Agenda.RemoveAt(0);
+                        AgendaDropHead();
                     }
                     else
                     {
-                        Agenda.Remove(op.Task);
+                        AgendaRemove(op.Task);
                     }
                     break;
 

@@ -35,6 +35,9 @@ namespace UniHTN.Editor
         /// <summary>方法内任务顺序：连到下一个任务。复合根节点会禁用。</summary>
         public Port SequenceOut { get; protected set; }
 
+        private VisualElement _selectionBorder;
+        private ResizableElement _resizer;
+
         /// <summary>由 DomainGraphView 注入，使拖线松手可弹创建窗。</summary>
         internal static IEdgeConnectorListener SharedEdgeListener { get; set; }
 
@@ -78,9 +81,8 @@ namespace UniHTN.Editor
             bool resized = (evt.newRect.size - evt.oldRect.size).sqrMagnitude >= 0.01f;
             if (moved || resized)
             {
-                // 同步刷新本节点相关连线，避免拖动时线「掉」在旧位置或消失
+                // 只刷新本节点的连线。全图重绘留给分栏缩放。
                 RefreshConnectedEdgesNow();
-                view.ScheduleEdgeRepaint();
             }
 
             if (resized)
@@ -91,24 +93,7 @@ namespace UniHTN.Editor
 
         private void RefreshConnectedEdgesNow()
         {
-            RefreshPortEdges(HierarchyIn);
-            RefreshPortEdges(HierarchyOut);
-            RefreshPortEdges(SequenceOut);
-            if (inputContainer != null)
-            {
-                inputContainer.Query<Port>().ForEach(RefreshPortEdges);
-            }
-
-            if (outputContainer != null)
-            {
-                outputContainer.Query<Port>().ForEach(RefreshPortEdges);
-            }
-
-            // 复合任务方法出港在 extension 里
-            if (extensionContainer != null)
-            {
-                extensionContainer.Query<Port>().ForEach(RefreshPortEdges);
-            }
+            this.Query<Port>().ForEach(RefreshPortEdges);
         }
 
         private static void RefreshPortEdges(Port port)
@@ -135,7 +120,12 @@ namespace UniHTN.Editor
         /// </summary>
         public void RefreshVisualChrome()
         {
-            VisualElement selectionBorder = this.Q("selection-border");
+            if (_selectionBorder == null)
+            {
+                _selectionBorder = this.Q("selection-border");
+            }
+
+            VisualElement selectionBorder = _selectionBorder;
             if (selectionBorder != null)
             {
                 selectionBorder.style.position = Position.Absolute;
@@ -150,7 +140,12 @@ namespace UniHTN.Editor
                 selectionBorder.style.borderBottomWidth = 0;
             }
 
-            ResizableElement resizer = this.Q<ResizableElement>();
+            if (_resizer == null)
+            {
+                _resizer = this.Q<ResizableElement>();
+            }
+
+            ResizableElement resizer = _resizer;
             if (resizer != null)
             {
                 resizer.style.position = Position.Absolute;

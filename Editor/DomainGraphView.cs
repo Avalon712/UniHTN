@@ -23,6 +23,8 @@ namespace UniHTN.Editor
         private readonly HashSet<int> _expandingTasks = new HashSet<int>();
         private IVisualElementScheduledItem _edgeRepaintSchedule;
         private IVisualElementScheduledItem _layoutSaveSchedule;
+        private bool _visualRefreshQueued;
+        private readonly List<Edge> _edgeBuffer = new List<Edge>(64);
         private Vector2 _lastLayoutSize;
         private bool _restoringLayout;
         private bool _isRebuilding;
@@ -579,9 +581,19 @@ namespace UniHTN.Editor
 
         private void RepaintAllEdges()
         {
-            foreach (Edge edge in edges.ToList())
+            _edgeBuffer.Clear();
+            foreach (Edge edge in edges)
             {
-                if (edge == null || edge.parent == null)
+                if (edge != null)
+                {
+                    _edgeBuffer.Add(edge);
+                }
+            }
+
+            for (int i = 0; i < _edgeBuffer.Count; i++)
+            {
+                Edge edge = _edgeBuffer[i];
+                if (edge.parent == null)
                 {
                     continue;
                 }
@@ -740,11 +752,23 @@ namespace UniHTN.Editor
         /// </summary>
         public void ScheduleVisualRefresh()
         {
-            schedule.Execute(RefreshAllNodeVisuals).StartingIn(0);
-            schedule.Execute(RepaintAllEdges).StartingIn(0);
-            schedule.Execute(RepaintAllEdges).StartingIn(16);
-            schedule.Execute(RepaintAllEdges).StartingIn(50);
-            schedule.Execute(RepaintAllEdges).StartingIn(120);
+            if (_visualRefreshQueued)
+            {
+                return;
+            }
+
+            _visualRefreshQueued = true;
+            schedule.Execute(() =>
+            {
+                RefreshAllNodeVisuals();
+                RepaintAllEdges();
+            }).StartingIn(0);
+            // 布局在首帧之后才稳定，补一次连线即可，避免连续四次全图重绘
+            schedule.Execute(() =>
+            {
+                _visualRefreshQueued = false;
+                RepaintAllEdges();
+            }).StartingIn(50);
         }
 
         private void RefreshAllNodeVisuals()
@@ -1922,91 +1946,249 @@ namespace UniHTN.Editor
                 return;
             }
 
-            var levels = new Dictionary<string, int>();
-            void Visit(HtnGraphNode node, int depth)
-            {
-                if (node == null)
-                {
-                    return;
-                }
-
-                if (levels.TryGetValue(node.NodeId, out int existing) && existing <= depth)
-                {
-                    return;
-                }
-
-                levels[node.NodeId] = depth;
-
-                foreach (Port output in EnumerateOutputPorts(node))
-                {
-                    if (output?.connections == null)
-                    {
-                        continue;
-                    }
-
-                    foreach (Edge e in output.connections)
-                    {
-                        if (e.input?.node is HtnGraphNode child)
-                        {
-                            Visit(child, depth + 1);
-                        }
-                    }
-                }
-            }
-
             HtnGraphNode rootNode = _domain.root is CompoundTask c
                 ? GetNode(AssetId(c))
                 : _domain.root is PrimitiveTask p ? GetNode(AssetId(p)) : null;
-            Visit(rootNode, 0);
-
-            foreach (HtnGraphNode n in _nodes.Values)
+            if (rootNode == null)
             {
-                if (!levels.ContainsKey(n.NodeId))
+                return;
+            }
+
+            // 先按连线收成树：每个节点只跟第一个父节点走，避免同一节点被排两次。
+            var childrenOf = new Dictionary<string, List<HtnGraphNode>>();
+            var claimed = new HashSet<string> { rootNode.NodeId };
+            BuildLayoutTree(rootNode, childrenOf, claimed);
+
+            var depthOf = new Dictionary<string, int>();
+            IndexLayoutDepth(rootNode, 0, childrenOf, depthOf);
+
+            int columns = 1;
+            foreach (int depth in depthOf.Values)
+            {
+                if (depth + 1 > columns)
                 {
-                    Visit(n, 0);
+                    columns = depth + 1;
                 }
             }
 
-            var perLevel = new Dictionary<int, List<HtnGraphNode>>();
-            foreach (KeyValuePair<string, int> kv in levels)
+            var columnWidth = new float[columns];
+            foreach (KeyValuePair<string, int> pair in depthOf)
             {
-                if (!_nodes.TryGetValue(kv.Key, out HtnGraphNode node))
+                if (!_nodes.TryGetValue(pair.Key, out HtnGraphNode node))
                 {
                     continue;
                 }
 
-                if (!perLevel.TryGetValue(kv.Value, out List<HtnGraphNode> list))
+                ReadNodeSize(node, out float width, out _);
+                if (width > columnWidth[pair.Value])
                 {
-                    list = new List<HtnGraphNode>();
-                    perLevel[kv.Value] = list;
+                    columnWidth[pair.Value] = width;
                 }
-
-                list.Add(node);
             }
 
-            // 左 → 右按深度展开；同层纵向排开，保留已有节点尺寸
-            const float xGap = 280f;
-            const float yGap = 24f;
+            const float xGap = 72f;
+            const float yGap = 28f;
             const float startX = 40f;
             const float startY = 40f;
-            List<int> depths = new List<int>(perLevel.Keys);
-            depths.Sort();
-            for (int d = 0; d < depths.Count; d++)
+            var columnX = new float[columns];
+            columnX[0] = startX;
+            for (int i = 1; i < columns; i++)
             {
-                int depth = depths[d];
-                List<HtnGraphNode> column = perLevel[depth];
-                float y = startY;
-                float x = startX + depth * xGap;
-                for (int i = 0; i < column.Count; i++)
+                columnX[i] = columnX[i - 1] + columnWidth[i - 1] + xGap;
+            }
+
+            var subtreeHeight = new Dictionary<string, float>();
+            MeasureSubtree(rootNode, childrenOf, subtreeHeight);
+
+            var placed = new HashSet<string>();
+            float bottom = PlaceSubtree(rootNode, startY, childrenOf, depthOf, columnX, subtreeHeight, placed, yGap);
+
+            foreach (HtnGraphNode node in _nodes.Values)
+            {
+                if (node == null || placed.Contains(node.NodeId))
                 {
-                    HtnGraphNode node = column[i];
-                    Rect cur = node.GetPosition();
-                    float w = cur.width > 1f ? cur.width : 220f;
-                    float h = cur.height > 1f ? cur.height : 100f;
-                    node.SetPosition(new Rect(x, y, w, h));
-                    y += h + yGap;
+                    continue;
+                }
+
+                ReadNodeSize(node, out float width, out float height);
+                node.SetPosition(new Rect(startX, bottom, width, height));
+                bottom += height + yGap;
+            }
+        }
+
+        private static void BuildLayoutTree(
+            HtnGraphNode node,
+            Dictionary<string, List<HtnGraphNode>> childrenOf,
+            HashSet<string> claimed)
+        {
+            if (node == null || childrenOf.ContainsKey(node.NodeId))
+            {
+                return;
+            }
+
+            var children = new List<HtnGraphNode>();
+            childrenOf[node.NodeId] = children;
+            foreach (HtnGraphNode child in EnumerateLayoutChildren(node))
+            {
+                if (child == null || !claimed.Add(child.NodeId))
+                {
+                    continue;
+                }
+
+                children.Add(child);
+            }
+
+            for (int i = 0; i < children.Count; i++)
+            {
+                BuildLayoutTree(children[i], childrenOf, claimed);
+            }
+        }
+
+        private static void IndexLayoutDepth(
+            HtnGraphNode node,
+            int depth,
+            Dictionary<string, List<HtnGraphNode>> childrenOf,
+            Dictionary<string, int> depthOf)
+        {
+            if (node == null || depthOf.ContainsKey(node.NodeId))
+            {
+                return;
+            }
+
+            depthOf[node.NodeId] = depth;
+            if (!childrenOf.TryGetValue(node.NodeId, out List<HtnGraphNode> children))
+            {
+                return;
+            }
+
+            for (int i = 0; i < children.Count; i++)
+            {
+                IndexLayoutDepth(children[i], depth + 1, childrenOf, depthOf);
+            }
+        }
+
+        private static float MeasureSubtree(
+            HtnGraphNode node,
+            Dictionary<string, List<HtnGraphNode>> childrenOf,
+            Dictionary<string, float> subtreeHeight)
+        {
+            if (node == null)
+            {
+                return 0f;
+            }
+
+            if (subtreeHeight.TryGetValue(node.NodeId, out float cached))
+            {
+                return cached;
+            }
+
+            ReadNodeSize(node, out _, out float height);
+            const float yGap = 28f;
+            float childrenSpan = 0f;
+            if (childrenOf.TryGetValue(node.NodeId, out List<HtnGraphNode> children) && children.Count > 0)
+            {
+                for (int i = 0; i < children.Count; i++)
+                {
+                    childrenSpan += MeasureSubtree(children[i], childrenOf, subtreeHeight);
+                }
+
+                childrenSpan += yGap * (children.Count - 1);
+            }
+
+            float span = Mathf.Max(height, childrenSpan);
+            subtreeHeight[node.NodeId] = span;
+            return span;
+        }
+
+        private static float PlaceSubtree(
+            HtnGraphNode node,
+            float top,
+            Dictionary<string, List<HtnGraphNode>> childrenOf,
+            Dictionary<string, int> depthOf,
+            float[] columnX,
+            Dictionary<string, float> subtreeHeight,
+            HashSet<string> placed,
+            float yGap)
+        {
+            if (node == null || !placed.Add(node.NodeId))
+            {
+                return top;
+            }
+
+            ReadNodeSize(node, out float width, out float height);
+            float span = subtreeHeight.TryGetValue(node.NodeId, out float measured) ? measured : height;
+            int depth = depthOf.TryGetValue(node.NodeId, out int found) ? found : 0;
+            if (depth < 0 || depth >= columnX.Length)
+            {
+                depth = 0;
+            }
+
+            // 节点比子树矮时，放在子树高度的中点；节点更高时，子树在它旁边居中。
+            float y = top + Mathf.Max(0f, (span - height) * 0.5f);
+            node.SetPosition(new Rect(columnX[depth], y, width, height));
+            float bottom = y + height;
+
+            if (!childrenOf.TryGetValue(node.NodeId, out List<HtnGraphNode> children) || children.Count == 0)
+            {
+                return Mathf.Max(bottom, top + span);
+            }
+
+            float childrenSpan = 0f;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (subtreeHeight.TryGetValue(children[i].NodeId, out float childSpan))
+                {
+                    childrenSpan += childSpan;
                 }
             }
+
+            childrenSpan += yGap * (children.Count - 1);
+            float childTop = top + Mathf.Max(0f, (span - childrenSpan) * 0.5f);
+            for (int i = 0; i < children.Count; i++)
+            {
+                float childBottom = PlaceSubtree(
+                    children[i],
+                    childTop,
+                    childrenOf,
+                    depthOf,
+                    columnX,
+                    subtreeHeight,
+                    placed,
+                    yGap);
+                bottom = Mathf.Max(bottom, childBottom);
+                float childSpan = subtreeHeight.TryGetValue(children[i].NodeId, out float measuredChild)
+                    ? measuredChild
+                    : 0f;
+                childTop += childSpan + yGap;
+            }
+
+            return Mathf.Max(bottom, top + span);
+        }
+
+        private static IEnumerable<HtnGraphNode> EnumerateLayoutChildren(HtnGraphNode node)
+        {
+            foreach (Port output in EnumerateOutputPorts(node))
+            {
+                if (output?.connections == null)
+                {
+                    continue;
+                }
+
+                foreach (Edge edge in output.connections)
+                {
+                    if (edge.input?.node is HtnGraphNode child)
+                    {
+                        yield return child;
+                    }
+                }
+            }
+        }
+
+        private static void ReadNodeSize(HtnGraphNode node, out float width, out float height)
+        {
+            Rect current = node.GetPosition();
+            width = current.width > 1f ? current.width : 220f;
+            height = current.height > 1f ? current.height : 100f;
         }
 
         private void NotifySelection()

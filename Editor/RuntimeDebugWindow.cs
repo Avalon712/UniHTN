@@ -23,6 +23,7 @@ namespace UniHTN.Editor
         private float _leftWidth = 220f;
         private bool _draggingSplit;
         private string _status = "Enter Play Mode to inspect agents.";
+        private double _nextLiveRepaint;
 
         [MenuItem("UniHTN/Runtime Debugger")]
         public static void Open()
@@ -35,6 +36,7 @@ namespace UniHTN.Editor
 
         private void OnEnable()
         {
+            wantsMouseMove = true;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
             EditorApplication.update += OnEditorUpdate;
         }
@@ -72,6 +74,13 @@ namespace UniHTN.Editor
                 return;
             }
 
+            double now = EditorApplication.timeSinceStartup;
+            if (now < _nextLiveRepaint)
+            {
+                return;
+            }
+
+            _nextLiveRepaint = now + 0.1d;
             Repaint();
         }
 
@@ -152,7 +161,9 @@ namespace UniHTN.Editor
         private void DrawLeftPane()
         {
             EditorGUILayout.BeginVertical(GUILayout.Width(_leftWidth), GUILayout.ExpandHeight(true));
+            EditorGUILayout.Space(6f);
             EditorGUILayout.LabelField($"Agents ({_agents.Count})", EditorStyles.boldLabel);
+            EditorGUILayout.Space(2f);
             _leftScroll = EditorGUILayout.BeginScrollView(_leftScroll);
 
             if (!EditorApplication.isPlaying)
@@ -167,26 +178,7 @@ namespace UniHTN.Editor
             {
                 for (int i = 0; i < _agents.Count; i++)
                 {
-                    PlanAgent agent = _agents[i];
-                    if (agent == null)
-                    {
-                        continue;
-                    }
-
-                    string label = agent.go != null ? agent.go.name : "(missing GameObject)";
-                    string flags = agent.enabled ? "" : " [disabled]";
-                    bool selected = agent == _selected;
-                    Rect row = GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true));
-                    if (selected)
-                    {
-                        EditorGUI.DrawRect(row, new Color(0.24f, 0.48f, 0.9f, 0.35f));
-                    }
-
-                    if (GUI.Button(row, $"{label}{flags}", EditorStyles.label))
-                    {
-                        _selected = agent;
-                        _selectedTask = null;
-                    }
+                    DrawAgentRow(_agents[i]);
                 }
             }
 
@@ -194,15 +186,61 @@ namespace UniHTN.Editor
             EditorGUILayout.EndVertical();
         }
 
+        private void DrawAgentRow(PlanAgent agent)
+        {
+            if (agent == null)
+            {
+                return;
+            }
+
+            string label = agent.go != null ? agent.go.name : "(missing GameObject)";
+            bool selected = agent == _selected;
+            Rect row = GUILayoutUtility.GetRect(1f, 22f, GUILayout.ExpandWidth(true));
+            bool hover = row.Contains(Event.current.mousePosition);
+            if (Event.current.type == EventType.Repaint)
+            {
+                if (selected)
+                {
+                    EditorGUI.DrawRect(row, new Color(0.17f, 0.36f, 0.53f, 1f));
+                }
+                else if (hover)
+                {
+                    EditorGUI.DrawRect(row, new Color(1f, 1f, 1f, 0.06f));
+                }
+            }
+
+            var content = new Rect(row.x + 8f, row.y, row.width - 12f, row.height);
+            Color previous = GUI.color;
+            if (!agent.enabled)
+            {
+                GUI.color = new Color(1f, 1f, 1f, selected ? 0.75f : 0.45f);
+            }
+
+            GUI.Label(content, label, EditorStyles.label);
+            GUI.color = previous;
+
+            if (Event.current.type == EventType.MouseDown
+                && Event.current.button == 0
+                && row.Contains(Event.current.mousePosition))
+            {
+                _selected = agent;
+                _selectedTask = null;
+                Event.current.Use();
+                Repaint();
+            }
+        }
+
         private void DrawVerticalSplitter()
         {
-            Rect rect = GUILayoutUtility.GetRect(4f, 1f, GUILayout.ExpandHeight(true), GUILayout.Width(4f));
+            Rect rect = GUILayoutUtility.GetRect(6f, 1f, GUILayout.ExpandHeight(true), GUILayout.Width(6f));
             EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeHorizontal);
             if (Event.current.type == EventType.Repaint)
             {
-                EditorGUI.DrawRect(rect, EditorGUIUtility.isProSkin
-                    ? new Color(0f, 0f, 0f, 0.4f)
-                    : new Color(0f, 0f, 0f, 0.15f));
+                EditorGUI.DrawRect(
+                    new Rect(rect.center.x, rect.y, 1f, rect.height),
+                    EditorGUIUtility.isProSkin
+                        ? new Color(1f, 1f, 1f, 0.16f)
+                        : new Color(0f, 0f, 0f, 0.28f));
             }
 
             if (Event.current.type == EventType.MouseDown
@@ -269,25 +307,29 @@ namespace UniHTN.Editor
             using (new EditorGUI.DisabledScope(true))
             {
                 EditorGUILayout.ObjectField("Domain", agent.domain, typeof(Domain), false);
-                EditorGUILayout.Toggle("Enabled", agent.enabled);
-                EditorGUILayout.Toggle("Disposed", agent.disposed);
             }
 
-            Rect row = EditorGUILayout.GetControlRect();
-            const float buttonWidth = 64f;
-            var field = new Rect(row.x, row.y, Mathf.Max(40f, row.width - buttonWidth - 6f), row.height);
-            var button = new Rect(field.xMax + 6f, row.y, buttonWidth, row.height);
+            EditorGUI.BeginChangeCheck();
+            bool enabled = EditorGUILayout.Toggle("Enabled", agent.enabled);
+            if (EditorGUI.EndChangeCheck())
+            {
+                agent.enabled = enabled;
+                Repaint();
+            }
+
+            Rect goRect = EditorGUILayout.GetControlRect();
+            if (Event.current.type == EventType.MouseDown
+                && Event.current.clickCount == 2
+                && goRect.Contains(Event.current.mousePosition)
+                && agent.go != null)
+            {
+                FocusAgentGameObject(agent.go);
+                Event.current.Use();
+            }
+
             using (new EditorGUI.DisabledScope(true))
             {
-                EditorGUI.ObjectField(field, "GameObject", agent.go, typeof(GameObject), true);
-            }
-
-            using (new EditorGUI.DisabledScope(agent.go == null))
-            {
-                if (GUI.Button(button, "Focus"))
-                {
-                    FocusAgentGameObject(agent.go);
-                }
+                EditorGUI.ObjectField(goRect, "GameObject", agent.go, typeof(GameObject), true);
             }
 
             EndSection();
@@ -312,10 +354,7 @@ namespace UniHTN.Editor
                 return;
             }
 
-            _worldEntries.Sort((a, b) =>
-                string.CompareOrdinal(
-                    WorldKeyLookup.GetDisplayName(a.Key.key),
-                    WorldKeyLookup.GetDisplayName(b.Key.key)));
+            _worldEntries.Sort(CompareWorldEntries);
 
             for (int i = 0; i < _worldEntries.Count; i++)
             {
@@ -323,6 +362,13 @@ namespace UniHTN.Editor
             }
 
             EndSection();
+        }
+
+        private static int CompareWorldEntries(KeyValuePair<WorldKey, int> left, KeyValuePair<WorldKey, int> right)
+        {
+            return string.CompareOrdinal(
+                WorldKeyLookup.GetDisplayName(left.Key.key),
+                WorldKeyLookup.GetDisplayName(right.Key.key));
         }
 
         private static void DrawWorldRow(PlanAgent agent, WorldKey key, int raw)
