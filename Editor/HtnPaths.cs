@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using UnityEngine;
 
@@ -40,6 +41,20 @@ namespace UniHTN.Editor
 
         public static string DomainGraphLayoutsJson =>
             Path.Combine(Folder, "DomainGraphLayouts.json").Replace('\\', '/');
+
+        /// <summary>项目 HTN 目录下的 <c>*.htn.json</c>，不含子目录。</summary>
+        public static string[] ListHtnDocuments()
+        {
+            string folder = Folder;
+            if (!Directory.Exists(folder))
+            {
+                return Array.Empty<string>();
+            }
+
+            string[] files = Directory.GetFiles(folder, "*.htn.json", SearchOption.TopDirectoryOnly);
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            return files;
+        }
 
         /// <summary>相对项目展示用，例如 <c>HTN/WorldKeys.json</c>。</summary>
         public static string ToDisplayPath(string absolutePath)

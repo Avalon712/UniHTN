@@ -18,7 +18,6 @@ namespace UniHTN.Editor
         private const float KeyHeaderHeight = 22f;
         private const float KeyRowHeight = 24f;
         private const float TagRowHeight = 24f;
-        private const float KeyActionColumnWidth = 28f;
         private const float KeyColumnPad = 6f;
         private const float KeyColumnDividerWidth = 8f;
         private const int KeyColumnCount = 5; // Index / 名称 / 类型 / 引用 / 备注
@@ -28,8 +27,8 @@ namespace UniHTN.Editor
         private const int ColRefs = 3;
         private const int ColComment = 4;
         private const int KeyFlexColumn = ColComment;
-        private static readonly float[] KeyColumnMinWidths = { 48f, 80f, 72f, 40f, 80f };
-        private static readonly float[] KeyColumnDefaultWidths = { 56f, 160f, 88f, 48f, 220f };
+        private static readonly float[] KeyColumnMinWidths = { 48f, 80f, 72f, 88f, 80f };
+        private static readonly float[] KeyColumnDefaultWidths = { 56f, 160f, 88f, 96f, 220f };
         private static readonly string[] KeyColumnTitles = { "Index", "Name", "Type", "Refs", "Comment" };
 
         private WorldKeyEditor _editor => WorldKeyEditor.Instance;
@@ -76,6 +75,7 @@ namespace UniHTN.Editor
         private GUIContent _findRefsContent;
         private GUIContent _saveContent;
         private GUIContent _exportContent;
+        private GUIContent _htnKeysContent;
         private GUIContent _settingsContent;
         private GUIContent _autoSaveContent;
         private GUIContent _viewRefContent;
@@ -137,6 +137,8 @@ namespace UniHTN.Editor
             _saveContent = IconText("Save", "Save JSON", "SaveAs", "d_SaveAs");
             _exportContent = IconText("Export", "Export WorldKeys.g.cs",
                 "cs Script Icon", "d_cs Script Icon", "TextAsset Icon", "d_TextAsset Icon");
+            _htnKeysContent = IconText("HTN Keys", "Collect WorldKeys from HTN/*.htn.json. Conflicts abort without changes.",
+                "Import", "d_Import", "TextAsset Icon", "d_TextAsset Icon");
             _settingsContent = IconText("Settings", "Export and data path settings", "Settings", "d_Settings", "d_SettingsIcon");
             _autoSaveContent = new GUIContent("Auto Save", "Save JSON automatically when the window closes");
             _viewRefTexture = FindIcon("Search Icon", "d_SearchIcon", "ViewToolZoom", "d_ViewToolZoom");
@@ -380,6 +382,11 @@ namespace UniHTN.Editor
                 {
                     SetStatus(error, MessageType.Error);
                 }
+            }
+
+            if (ToolbarButton(_htnKeysContent))
+            {
+                ApplyHtnKeys();
             }
 
             EditorGUI.BeginChangeCheck();
@@ -718,7 +725,6 @@ namespace UniHTN.Editor
             Rect typeRect = Inset(layout.Columns[ColType], 2f, 2f);
             Rect refsRect = layout.Columns[ColRefs];
             Rect commentRect = Inset(layout.Columns[ColComment], 2f, 2f);
-            Rect viewRect = Inset(layout.Action, 2f, 2f);
 
             GUI.Label(indexRect, key.index.ToString(), Styles.KeyCellMuted);
 
@@ -732,26 +738,28 @@ namespace UniHTN.Editor
                 TryFocusRenameControl(KeyRenameControl);
 
                 GUI.Label(typeRect, key.DataType.ToString(), Styles.KeyCellMuted);
-                GUI.Label(refsRect, refs.ToString(), Styles.KeyCellMuted);
+                if (DrawRefsCell(refsRect, refs, selected))
+                {
+                    OpenKeyReferences(tag, key);
+                }
+
                 GUI.Label(commentRect, key.comment ?? string.Empty, Styles.KeyCellLabel);
                 return;
             }
 
             GUI.Label(nameRect, key.name, selected ? Styles.KeyCellLabelSelected : Styles.KeyCellLabel);
             DrawDataTypeCell(typeRect, tag, key, selected);
-            GUI.Label(refsRect, refs.ToString(), Styles.KeyCellMuted);
-            DrawCommentCell(commentRect, key, selected);
-
-            if (DrawSubtleIconButton(viewRect, _viewRefContent, _viewRefTexture, selected))
+            if (DrawRefsCell(refsRect, refs, selected))
             {
                 OpenKeyReferences(tag, key);
                 return;
             }
 
+            DrawCommentCell(commentRect, key, selected);
+
             if (Event.current.type == EventType.MouseDown && row.Contains(Event.current.mousePosition))
             {
-                if (viewRect.Contains(Event.current.mousePosition)
-                    || typeRect.Contains(Event.current.mousePosition)
+                if (typeRect.Contains(Event.current.mousePosition)
                     || (selected && commentRect.Contains(Event.current.mousePosition)))
                 {
                     return;
@@ -784,7 +792,6 @@ namespace UniHTN.Editor
         {
             public Rect[] Columns;
             public Rect[] Dividers;
-            public Rect Action;
         }
 
         private void LoadKeyColumnWidths()
@@ -885,7 +892,7 @@ namespace UniHTN.Editor
                 LoadKeyColumnWidths();
             }
 
-            float available = Mathf.Max(1f, row.width - KeyColumnPad * 2f - KeyActionColumnWidth);
+            float available = Mathf.Max(1f, row.width - KeyColumnPad * 2f);
             float[] widths = ComputeKeyColumnWidths(available);
 
             var columns = new Rect[KeyColumnCount];
@@ -909,8 +916,7 @@ namespace UniHTN.Editor
             return new KeyColumnLayout
             {
                 Columns = columns,
-                Dividers = dividers,
-                Action = new Rect(row.xMax - KeyColumnPad - KeyActionColumnWidth, row.y, KeyActionColumnWidth, row.height)
+                Dividers = dividers
             };
         }
 
@@ -1120,6 +1126,23 @@ namespace UniHTN.Editor
             }
 
             menu.DropDown(activator);
+        }
+
+        /// <summary>
+        /// Refs 列：引用次数和查引用按钮放在同一列，整体居中。
+        /// </summary>
+        private bool DrawRefsCell(Rect rect, int refs, bool selected)
+        {
+            const float icon = 16f;
+            const float gap = 10f;
+            string text = refs.ToString();
+            float textWidth = Styles.KeyCellMuted.CalcSize(new GUIContent(text)).x;
+            float group = textWidth + gap + icon;
+            float start = rect.x + Mathf.Max(0f, (rect.width - group) * 0.5f);
+            var countRect = new Rect(start, rect.y, textWidth, rect.height);
+            var viewRect = new Rect(start + textWidth + gap, rect.y + (rect.height - icon) * 0.5f, icon, icon);
+            GUI.Label(countRect, text, Styles.KeyCellMuted);
+            return DrawSubtleIconButton(viewRect, _viewRefContent, _viewRefTexture, selected);
         }
 
         /// <summary>
@@ -1933,6 +1956,26 @@ namespace UniHTN.Editor
                     e.Use();
                 }
             }
+        }
+
+        private void ApplyHtnKeys()
+        {
+            if (HtnWorldKeyApply.TryApply(out string report))
+            {
+                SetStatus("HTN Keys 已写入 WorldKeys.json。", MessageType.Info);
+                EditorUtility.DisplayDialog("HTN Keys", report, "OK");
+                return;
+            }
+
+            Debug.LogError(report);
+            SetStatus("HTN Keys 失败，未修改 WorldKeys.json。", MessageType.Error);
+            string body = report ?? string.Empty;
+            if (body.Length > 1800)
+            {
+                body = body.Substring(0, 1800) + "\n…完整列表见 Console。";
+            }
+
+            EditorUtility.DisplayDialog("HTN Keys 失败", body, "OK");
         }
 
         private void SetStatus(string message, MessageType type)

@@ -82,6 +82,7 @@ https://github.com/Avalon712/UniHTN.git
 3. 名称必须是合法 **C# 标识符**（用于代码生成）。
 4. 数据固定写入：`{ProjectRoot}/HTN/WorldKeys.json`。
 5. 可导出生成类文件（默认 `Assets/Scripts/WorldKeys.g.cs`，路径/命名空间可在设置中改）。
+6. 工具栏 **HTN Keys** 读取 `HTN/*.htn.json` 的 `worldKeys`。冲突时不写入；没有冲突时更新 `WorldKeys.json`，再由人点 **Export**。
 
 Domain Editor / 运行时条件里显示名为 `Tag.Key`。
 
@@ -95,7 +96,7 @@ Domain Editor / 运行时条件里显示名为 `Tag.Key`。
 
 ### 常用操作
 
-- 工具栏 **New Domain** / 打开已有 Domain；可设置 Domain 资产存放目录（默认 `Assets/Resources`）。
+- 工具栏 **New Domain** / 打开已有 Domain；**Import HTN** / **Export HTN** 读写 `HTN/*.htn.json`。资产目录默认 `Assets/Resources`。
 - **GraphView**：在图中创建 Compound / Method / Primitive（这是唯一的创建入口）。
   - Method 的子任务顺序 = 连线顺序（从左到右 / Method→任务链）。
   - 同一 Primitive **实例**可被多个 Method 引用；图上按 Method 槽位画独立引用节点。
@@ -116,22 +117,53 @@ Domain Editor / 运行时条件里显示名为 `Tag.Key`。
 **菜单**：`UniHTN/Runtime Debugger`（Play 模式）
 
 - 列出注册的 HTN Agent。
-- 查看 WorldState、当前 Plan、任务详情。
+- 查看 WorldState、Blackboard、当前 Plan、任务详情。
 - 可 Ping / 聚焦对应 GameObject。
 
 运行时入口概念：`PlanAgent` + `Domain` → `HtnSystem` 驱动 Sensor 更新、规划与执行。
 
 ---
 
-## 6. 推荐工作流
+## 6. 任务网络 `*.htn.json`
 
-```
-① World Keys Generator     定义全局会复用的 Tag/Key
-② Domain Editor            创建 Domain、搭任务网、补 Sensor、挂具体 Primitive 子类逻辑
-③ Play + Runtime Debugger  运行期观察
+文件放在项目根的 `HTN/`（与 `Assets` 同级），文件名以 `.htn.json` 结尾。字段顺序固定为：`worldKeys`、`primitives`、`sensors`、`compounds`。先定义全部 WorldKey、原子任务和 Sensor，最后才是任务网络。
+
+```json
+{
+  "domain": "Npc",
+  "worldKeys": [
+    { "tag": "Npc", "name": "Hp", "dataType": "Int", "comment": "当前生命" }
+  ],
+  "primitives": [
+    {
+      "name": "Attack",
+      "summary": "攻击。成功后由 Effect 扣血。",
+      "preconditions": [{ "key": "Npc.Hp", "op": "Greater", "value": "0" }],
+      "effects": [{ "key": "Npc.Hp", "type": "Subtract", "value": "5" }]
+    }
+  ],
+  "sensors": [
+    { "name": "NpcVitals", "summary": "把当前生命写回 Npc.Hp。", "worldKeys": ["Npc.Hp"] }
+  ],
+  "compounds": [
+    { "name": "Root", "methods": [{ "name": "Fight", "preconditions": [], "tasks": ["Attack"] }] }
+  ]
+}
 ```
 
----
+- `dataType`：`Bool`、`Int`、`UInt`、`Float`、`Short`、`UShort`、`Byte`。
+- 条件 `op`：`Equal`、`NotEqual`、`Less`、`LessOrEqual`、`Greater`、`GreaterOrEqual`。
+- Effect `type`：`Custom`、`Add`、`Subtract`、`Multiply`、`Divide`、`Modulo`、`Invert`、`Set`、`Unsatisfy`。
+- `primitives[].name`、`sensors[].name` 必须与后来编写的 C# 类名严格一致。`compounds` 里必须有名为 `Root` 的复合任务。Method 的 `tasks` 按数组顺序分解。
+
+工作流：
+
+1. 写出 `*.htn.json`。
+2. **World Keys Generator** 工具栏 **HTN Keys**：收集 `HTN/*.htn.json` 里的 WorldKey。与已有定义发生类型、备注或大小写冲突时，不改名、不写入，直接失败。人确认后点 **Export** 生成 `WorldKeys.g.cs`。
+3. 按 `name` 和 `summary` 编写 `PrimitiveTask`、`Sensor` 子类。类名与 json 一致，不再新造 WorldKey。**每个类必须单独放在与类名相同的 `.cs` 文件里**，见下面的脚本引用约束。
+4. **Domain Editor** 工具栏 **Import HTN**：按类名创建 Domain 资产，并写入条件、Effect、Method 顺序和 Sensor 关注的 key。**Export HTN** 把当前 Domain 写回 `*.htn.json`。
+
+**脚本引用约束**：Unity 只给每个 `.cs` 文件里的主类写入 `m_Script`。把多个 `PrimitiveTask` 或 `Sensor` 子类写进同一个文件时，只有第一个类能挂上脚本，其余子资产序列化成 `m_Script: {fileID: 0}`。Inspector 的 Script 字段会显示 `None (Mono Script)`，运行时也解析不到具体类型。文件名必须与类名一致，例如类 `GuardPatrol` 放在 `GuardPatrol.cs`。创建原子任务或 Sensor 时，如果实例没有脚本引用，会直接失败并销毁该实例，不会留下空引用资产。
 
 ## 7. 目录速览
 
@@ -152,6 +184,7 @@ Packages/org.avalon712.unihtn@x.y.z/
 ```
 {ProjectRoot}/
   HTN/
+    *.htn.json
     WorldKeys.json
     EditorSettings.json
     DomainGraphLayouts.json

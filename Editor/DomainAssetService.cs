@@ -285,6 +285,7 @@ namespace UniHTN.Editor
             }
 
             var task = (PrimitiveTask)ScriptableObject.CreateInstance(concreteType);
+            EnsureScriptReference(task, concreteType);
             task.name = MakeUniqueSubAssetName(
                 domain,
                 string.IsNullOrWhiteSpace(name) ? concreteType.Name : name);
@@ -305,6 +306,7 @@ namespace UniHTN.Editor
             }
 
             var sensor = (Sensor)ScriptableObject.CreateInstance(concreteType);
+            EnsureScriptReference(sensor, concreteType);
             sensor.name = MakeUniqueSubAssetName(
                 domain,
                 string.IsNullOrWhiteSpace(name) ? concreteType.Name : name);
@@ -321,6 +323,24 @@ namespace UniHTN.Editor
             domain.sensors.Add(sensor);
             EditorUtility.SetDirty(domain);
             return sensor;
+        }
+
+        /// <summary>
+        /// Unity 只给每个 .cs 文件里的主类写入 m_Script。多个子类挤在同一文件时，其余实例的脚本引用是空的。
+        /// </summary>
+        private static void EnsureScriptReference(ScriptableObject instance, Type concreteType)
+        {
+            SerializedObject serialized = new SerializedObject(instance);
+            SerializedProperty script = serialized.FindProperty("m_Script");
+            if (script != null && script.objectReferenceValue != null)
+            {
+                return;
+            }
+
+            UnityEngine.Object.DestroyImmediate(instance);
+            throw new ArgumentException(
+                concreteType.FullName + " 没有可用的脚本引用。请把这个类单独放在与类名相同的 .cs 文件中。",
+                nameof(concreteType));
         }
 
         private static List<Type> CollectConcreteScriptableTypes(Type baseType)

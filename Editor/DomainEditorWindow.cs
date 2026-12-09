@@ -318,6 +318,22 @@ namespace UniHTN.Editor
             }
 
             if (GUILayout.Button(
+                    ToolbarItem("Import HTN", null, "Import", "Create a Domain from HTN/*.htn.json"),
+                    EditorStyles.toolbarButton,
+                    GUILayout.Width(96)))
+            {
+                ImportHtn();
+            }
+
+            if (GUILayout.Button(
+                    ToolbarItem("Export HTN", null, "SaveAs", "Write the open Domain to HTN/*.htn.json"),
+                    EditorStyles.toolbarButton,
+                    GUILayout.Width(96)))
+            {
+                ExportHtn();
+            }
+
+            if (GUILayout.Button(
                     ToolbarItem("Refresh Graph", null, "Refresh", "Rebuild graph"),
                     EditorStyles.toolbarButton,
                     GUILayout.Width(108)))
@@ -1575,6 +1591,65 @@ namespace UniHTN.Editor
             SelectLeft(domain, syncGraph: false);
             EditorGUIUtility.PingObject(domain);
             _status = "已创建 Domain：" + AssetDatabase.GetAssetPath(domain);
+        }
+
+        private void ImportHtn()
+        {
+            string path = EditorUtility.OpenFilePanel("Import HTN", HtnPaths.Folder, "json");
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            if (!HtnDomainTransfer.TryImport(path, out Domain domain, out string error))
+            {
+                Debug.LogError(error);
+                _status = "Import HTN failed";
+                EditorUtility.DisplayDialog("Import HTN 失败", TrimDialog(error), "OK");
+                return;
+            }
+
+            LoadDomain(domain);
+            _status = "已导入 " + AssetDatabase.GetAssetPath(domain);
+        }
+
+        private void ExportHtn()
+        {
+            if (_domain == null)
+            {
+                _status = "没有打开的 Domain";
+                return;
+            }
+
+            string path = EditorUtility.SaveFilePanel(
+                "Export HTN",
+                HtnPaths.Folder,
+                _domain.name + ".htn",
+                "json");
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            if (!HtnDomainTransfer.TryExport(_domain, path, out string error))
+            {
+                Debug.LogError(error);
+                _status = "Export HTN failed";
+                EditorUtility.DisplayDialog("Export HTN 失败", TrimDialog(error), "OK");
+                return;
+            }
+
+            _status = "已导出 " + HtnPaths.ToDisplayPath(path);
+        }
+
+        private static string TrimDialog(string message)
+        {
+            if (string.IsNullOrEmpty(message) || message.Length <= 1800)
+            {
+                return message ?? string.Empty;
+            }
+
+            return message.Substring(0, 1800) + "\n…完整列表见 Console。";
         }
 
         private void LoadDomain(Domain domain)
