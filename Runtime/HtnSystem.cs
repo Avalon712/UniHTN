@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.LowLevel;
 
@@ -19,8 +20,7 @@ namespace UniHTN
             _destroyAgents = new List<int>(4);
             _appendingAgents = new List<PlanAgent>(4);
             
-            PlayerLoopSystem system = PlayerLoop.GetDefaultPlayerLoop();
-            system.updateDelegate += Tick;
+            InstallTick();
             
 #if UNITY_EDITOR
             Application.quitting -= Dispose;
@@ -37,14 +37,194 @@ namespace UniHTN
             _agents = null;
             _destroyAgents = null;
             
-            PlayerLoopSystem system = PlayerLoop.GetDefaultPlayerLoop();
-            system.updateDelegate -= Tick;
+            RemoveTick();
             
 #if UNITY_EDITOR
             Application.quitting -= Dispose;
 #endif
         }
         
+        /// <summary>
+        /// 根节点的 updateDelegate 不会被引擎调用。必须插入某个子系统，并 SetPlayerLoop 写回。
+        /// GetDefaultPlayerLoop 是默认循环的副本，改它也不会影响当前循环。
+        /// </summary>
+        private static void InstallTick()
+        {
+            PlayerLoopSystem loop = PlayerLoop.GetCurrentPlayerLoop();
+            if (ContainsSystem(loop, typeof(HtnSystem)))
+            {
+                return;
+            }
+
+            var tick = new PlayerLoopSystem
+            {
+                type = typeof(HtnSystem),
+                updateDelegate = Tick
+            };
+
+            bool inserted = InsertAfter(ref loop, typeof(UnityEngine.PlayerLoop.Update.ScriptRunBehaviourUpdate), tick)
+                || AppendTo(ref loop, typeof(UnityEngine.PlayerLoop.Update), tick);
+            if (!inserted)
+            {
+                Debug.LogError("UniHTN 未能把 Tick 插入 PlayerLoop。");
+                return;
+            }
+
+            PlayerLoop.SetPlayerLoop(loop);
+        }
+
+        private static void RemoveTick()
+        {
+            PlayerLoopSystem loop = PlayerLoop.GetCurrentPlayerLoop();
+            if (!RemoveSystem(ref loop, typeof(HtnSystem)))
+            {
+                return;
+            }
+
+            PlayerLoop.SetPlayerLoop(loop);
+        }
+
+        private static bool ContainsSystem(PlayerLoopSystem system, Type target)
+        {
+            PlayerLoopSystem[] list = system.subSystemList;
+            if (list == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (list[i].type == target || ContainsSystem(list[i], target))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool InsertAfter(ref PlayerLoopSystem system, Type target, PlayerLoopSystem tick)
+        {
+            PlayerLoopSystem[] list = system.subSystemList;
+            if (list == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (list[i].type != target)
+                {
+                    continue;
+                }
+
+                var next = new PlayerLoopSystem[list.Length + 1];
+                for (int j = 0, w = 0; j < list.Length; j++)
+                {
+                    next[w++] = list[j];
+                    if (j == i)
+                    {
+                        next[w++] = tick;
+                    }
+                }
+
+                system.subSystemList = next;
+                return true;
+            }
+
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (InsertAfter(ref list[i], target, tick))
+                {
+                    system.subSystemList = list;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool AppendTo(ref PlayerLoopSystem system, Type target, PlayerLoopSystem tick)
+        {
+            PlayerLoopSystem[] list = system.subSystemList;
+            if (list == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (list[i].type == target)
+                {
+                    PlayerLoopSystem[] children = list[i].subSystemList;
+                    int count = children == null ? 0 : children.Length;
+                    var next = new PlayerLoopSystem[count + 1];
+                    for (int j = 0; j < count; j++)
+                    {
+                        next[j] = children[j];
+                    }
+
+                    next[count] = tick;
+                    list[i].subSystemList = next;
+                    system.subSystemList = list;
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (AppendTo(ref list[i], target, tick))
+                {
+                    system.subSystemList = list;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool RemoveSystem(ref PlayerLoopSystem system, Type target)
+        {
+            PlayerLoopSystem[] list = system.subSystemList;
+            if (list == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (list[i].type != target)
+                {
+                    continue;
+                }
+
+                var next = new PlayerLoopSystem[list.Length - 1];
+                for (int j = 0, w = 0; j < list.Length; j++)
+                {
+                    if (j == i)
+                    {
+                        continue;
+                    }
+
+                    next[w++] = list[j];
+                }
+
+                system.subSystemList = next;
+                return true;
+            }
+
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (RemoveSystem(ref list[i], target))
+                {
+                    system.subSystemList = list;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static void Tick()
         {
             if(_disposed) return;
