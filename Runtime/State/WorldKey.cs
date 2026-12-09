@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Runtime.CompilerServices;
-using Unity.Collections.LowLevel.Unsafe;
 
 namespace UniHTN
 {
@@ -51,18 +50,21 @@ namespace UniHTN
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static implicit operator WorldKey(ulong condition) => new WorldKey(condition);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static implicit operator WorldKey(Enum value) => FromEnum(value);
-        
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static WorldKey FromEnum<TEnum>(TEnum value) where TEnum : Enum
+        public static implicit operator WorldKey(Enum value)
         {
-            if (Enum.GetUnderlyingType(typeof(TEnum)) != typeof(uint))
+            if (value == null)
             {
-                throw new ArgumentException($"Enum {typeof(TEnum).Name} underlying type must be uint.");
+                throw new ArgumentNullException(nameof(value));
             }
 
-            return new WorldKey(UnsafeUtility.As<TEnum, uint>(ref value));
+            // 隐式转换会把具体枚举装箱成 System.Enum，typeof(T) 不是枚举类型。
+            Type enumType = value.GetType();
+            if (Enum.GetUnderlyingType(enumType) != typeof(uint))
+            {
+                throw new ArgumentException($"Enum {enumType.Name} underlying type must be uint.");
+            }
+
+            return new WorldKey((uint)(object)value);
         }
 
         public bool Equals(WorldKey other)
