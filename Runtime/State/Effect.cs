@@ -5,7 +5,6 @@ namespace UniHTN
 {
     /// <summary>
     /// | WorldKey(3B) | Type(1B) | Effect(4B) |
-    /// 只在栈上使用；序列化形态是 <c>List&lt;ulong&gt;</c>。
     /// </summary>
     public readonly ref struct Effect
     {

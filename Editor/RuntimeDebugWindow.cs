@@ -124,67 +124,102 @@ namespace UniHTN.Editor
 
         private void DrawToolbar()
         {
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            DrawPlaybackButtons();
-            GUILayout.Space(6f);
-            if (GUILayout.Button("Refresh", EditorStyles.toolbarButton, GUILayout.Width(70)))
+            const float refreshWidth = 70f;
+            const float disableWidth = 80f;
+            const float enableWidth = 78f;
+            const float iconWidth = 28f;
+            float height = EditorStyles.toolbar.fixedHeight;
+            if (height < 1f)
+            {
+                height = 21f;
+            }
+
+            Rect bar = GUILayoutUtility.GetRect(0f, height, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
+            {
+                EditorStyles.toolbar.Draw(bar, GUIContent.none, false, false, false, false);
+            }
+
+            float x = bar.x;
+            if (GUI.Button(new Rect(x, bar.y, refreshWidth, height), "Refresh", EditorStyles.toolbarButton))
             {
                 RefreshAgents();
             }
 
-            GUILayout.FlexibleSpace();
+            x += refreshWidth;
             bool canToggleAgents = EditorApplication.isPlaying && _agents.Count > 0;
             using (new EditorGUI.DisabledScope(!canToggleAgents))
             {
-                if (GUILayout.Button(new GUIContent("Enable All", "激活所有 Agent"), EditorStyles.toolbarButton, GUILayout.Width(78)))
-                {
-                    SetAllAgentsEnabled(true);
-                }
-
-                if (GUILayout.Button(new GUIContent("Disable All", "失活所有 Agent"), EditorStyles.toolbarButton, GUILayout.Width(80)))
+                if (GUI.Button(
+                        new Rect(x, bar.y, disableWidth, height),
+                        new GUIContent("Disable All", "失活所有 Agent"),
+                        EditorStyles.toolbarButton))
                 {
                     SetAllAgentsEnabled(false);
                 }
+
+                x += disableWidth;
+                if (GUI.Button(
+                        new Rect(x, bar.y, enableWidth, height),
+                        new GUIContent("Enable All", "激活所有 Agent"),
+                        EditorStyles.toolbarButton))
+                {
+                    SetAllAgentsEnabled(true);
+                }
             }
 
-            EditorGUILayout.EndHorizontal();
+            const float playbackWidth = iconWidth * 3f;
+            float leftEnd = bar.x + refreshWidth + disableWidth + enableWidth;
+            float centerX = bar.x + (bar.width - playbackWidth) * 0.5f;
+            if (centerX < leftEnd)
+            {
+                centerX = leftEnd;
+            }
+
+            DrawPlaybackButtons(new Rect(centerX, bar.y, playbackWidth, height), iconWidth);
         }
 
-        private static void DrawPlaybackButtons()
+        private static void DrawPlaybackButtons(Rect area, float width)
         {
             bool playing = EditorApplication.isPlaying;
-            if (ToolbarToggle("PlayButton", "Play", playing))
+            float x = area.x;
+            using (new EditorGUI.DisabledScope(!playing))
+            {
+                bool paused = playing && EditorApplication.isPaused;
+                if (ToolbarToggle(new Rect(x, area.y, width, area.height), "PauseButton", "Pause", paused))
+                {
+                    EditorApplication.isPaused = !EditorApplication.isPaused;
+                }
+            }
+
+            x += width;
+            if (ToolbarToggle(new Rect(x, area.y, width, area.height), "PlayButton", "Play", playing))
             {
                 EditorApplication.isPlaying = !playing;
             }
 
+            x += width;
             using (new EditorGUI.DisabledScope(!playing))
             {
-                bool paused = playing && EditorApplication.isPaused;
-                if (ToolbarToggle("PauseButton", "Pause", paused))
-                {
-                    EditorApplication.isPaused = !EditorApplication.isPaused;
-                }
-
-                if (ToolbarButton("StepButton", "Step"))
+                if (ToolbarButton(new Rect(x, area.y, width, area.height), "StepButton", "Step"))
                 {
                     EditorApplication.Step();
                 }
             }
         }
 
-        private static bool ToolbarToggle(string iconName, string tooltip, bool on)
+        private static bool ToolbarToggle(Rect rect, string iconName, string tooltip, bool on)
         {
             GUIContent source = EditorGUIUtility.IconContent(on ? iconName + " On" : iconName);
             var content = new GUIContent(source != null ? source.image : null, tooltip);
-            return GUILayout.Button(content, EditorStyles.toolbarButton, GUILayout.Width(28));
+            return GUI.Button(rect, content, EditorStyles.toolbarButton);
         }
 
-        private static bool ToolbarButton(string iconName, string tooltip)
+        private static bool ToolbarButton(Rect rect, string iconName, string tooltip)
         {
             GUIContent source = EditorGUIUtility.IconContent(iconName);
             var content = new GUIContent(source != null ? source.image : null, tooltip);
-            return GUILayout.Button(content, EditorStyles.toolbarButton, GUILayout.Width(28));
+            return GUI.Button(rect, content, EditorStyles.toolbarButton);
         }
 
         private void SetAllAgentsEnabled(bool enabled)
