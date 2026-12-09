@@ -90,6 +90,7 @@ namespace UniHTN.Editor
 
         private void OnGUI()
         {
+            ReleaseFocusOnBlankClick();
             DrawToolbar();
             RefreshAgents();
 
@@ -101,6 +102,27 @@ namespace UniHTN.Editor
 
             DrawStatusBar();
             HandleSplitterDrag(body);
+        }
+
+        /// <summary>
+        /// 标签和空白区域不会抢走键盘焦点。先清掉，点中的输入框会在本次点击里重新拿到焦点。
+        /// </summary>
+        private void ReleaseFocusOnBlankClick()
+        {
+            Event e = Event.current;
+            if (e.type != EventType.MouseDown || e.button != 0)
+            {
+                return;
+            }
+
+            if (GUIUtility.keyboardControl == 0 && !EditorGUIUtility.editingTextField)
+            {
+                return;
+            }
+
+            GUIUtility.keyboardControl = 0;
+            EditorGUIUtility.editingTextField = false;
+            Repaint();
         }
 
         private void DrawToolbar()
