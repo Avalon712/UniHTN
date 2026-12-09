@@ -183,17 +183,7 @@ namespace UniHTN.Editor
         {
             bool playing = EditorApplication.isPlaying;
             float x = area.x;
-            using (new EditorGUI.DisabledScope(!playing))
-            {
-                bool paused = playing && EditorApplication.isPaused;
-                if (ToolbarToggle(new Rect(x, area.y, width, area.height), "PauseButton", "Pause", paused))
-                {
-                    EditorApplication.isPaused = !EditorApplication.isPaused;
-                }
-            }
-
-            x += width;
-            if (ToolbarToggle(new Rect(x, area.y, width, area.height), "PlayButton", "Play", playing))
+            if (ToolbarToggle(new Rect(x, area.y, width, area.height), "PlayButton", "Play", playing) != playing)
             {
                 EditorApplication.isPlaying = !playing;
             }
@@ -201,18 +191,60 @@ namespace UniHTN.Editor
             x += width;
             using (new EditorGUI.DisabledScope(!playing))
             {
+                bool paused = playing && EditorApplication.isPaused;
+                if (ToolbarToggle(new Rect(x, area.y, width, area.height), "PauseButton", "Pause", paused) != paused)
+                {
+                    EditorApplication.isPaused = !EditorApplication.isPaused;
+                }
+
+                x += width;
                 if (ToolbarButton(new Rect(x, area.y, width, area.height), "StepButton", "Step"))
                 {
-                    EditorApplication.Step();
+                    // Step 会立刻重入 OnGUI，把当前布局栈清掉。等这次绘制结束再走一帧。
+                    EditorApplication.delayCall += EditorApplication.Step;
                 }
             }
         }
 
         private static bool ToolbarToggle(Rect rect, string iconName, string tooltip, bool on)
         {
-            GUIContent source = EditorGUIUtility.IconContent(on ? iconName + " On" : iconName);
+            GUIContent source = EditorGUIUtility.IconContent(iconName);
             var content = new GUIContent(source != null ? source.image : null, tooltip);
-            return GUI.Button(rect, content, EditorStyles.toolbarButton);
+            bool next = GUI.Toggle(rect, on, content, EditorStyles.toolbarButton);
+            if (on && Event.current.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(rect, PlaybackOnColor(rect));
+                DrawCenteredIcon(rect, content.image);
+            }
+
+            return next;
+        }
+
+        private static void DrawCenteredIcon(Rect rect, Texture image)
+        {
+            if (image == null)
+            {
+                return;
+            }
+
+            const float side = 16f;
+            var icon = new Rect(
+                rect.x + (rect.width - side) * 0.5f,
+                rect.y + (rect.height - side) * 0.5f,
+                side,
+                side);
+            GUI.DrawTexture(icon, image, ScaleMode.ScaleToFit, true);
+        }
+
+        private static Color PlaybackOnColor(Rect rect)
+        {
+            bool hover = rect.Contains(Event.current.mousePosition);
+            if (EditorGUIUtility.isProSkin)
+            {
+                return hover ? new Color32(42, 86, 124, 255) : new Color32(32, 67, 99, 255);
+            }
+
+            return hover ? new Color32(170, 206, 236, 255) : new Color32(146, 189, 228, 255);
         }
 
         private static bool ToolbarButton(Rect rect, string iconName, string tooltip)
