@@ -9,6 +9,8 @@ namespace UniHTN
         public GameObject go => _agent.go;
         public Transform transform => _agent.transform;
 
+        public Blackboard blackboard => _agent.blackboard;
+        
         private readonly List<uint> _worldKeys;
         private readonly PlanAgent _agent;
 

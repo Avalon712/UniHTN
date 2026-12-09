@@ -248,7 +248,7 @@ namespace UniHTN
 
         private static void ApplyEffectsWithUndo(PrimitiveTask primitive)
         {
-            List<Effect> effects = primitive.effects;
+            List<ulong> effects = primitive.effects;
             if (effects == null)
             {
                 return;
@@ -257,12 +257,12 @@ namespace UniHTN
             for (int i = 0; i < effects.Count; i++)
             {
                 Effect effect = effects[i];
-                if (effect == null || effect.type == EEffectType.Custom)
+                if (effect.Type == EEffectType.Custom)
                 {
                     continue;
                 }
 
-                WorldKey key = effect.worldKey;
+                WorldKey key = effect.WorldKey;
                 bool hadValue = PlanningWorld.TryRawGet(key, out int oldValue);
                 Undo.Add(new UndoOp
                 {

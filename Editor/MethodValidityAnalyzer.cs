@@ -448,7 +448,7 @@ namespace UniHTN.Editor
             }
         }
 
-        private static void AddEffects(List<Effect> effects, List<EffectSnap> dst)
+        private static void AddEffects(List<ulong> effects, List<EffectSnap> dst)
         {
             if (effects == null)
             {
@@ -458,36 +458,31 @@ namespace UniHTN.Editor
             for (int i = 0; i < effects.Count; i++)
             {
                 Effect e = effects[i];
-                if (e == null)
-                {
-                    continue;
-                }
-
-                uint key = e.worldKey;
+                uint key = e.WorldKey;
                 WorldKeyLookup.TryResolve(key, out _, out EDataType dataType);
                 var snap = new EffectSnap
                 {
                     WorldKey = key,
                     KeyDisplay = WorldKeyLookup.GetDisplayName(key),
                     DataType = dataType,
-                    Type = e.type
+                    Type = e.Type
                 };
 
                 if (dataType == EDataType.Bool)
                 {
-                    snap.BoolOperand = e.effect != 0;
+                    snap.BoolOperand = e.Raw != 0;
                 }
                 else if (dataType == EDataType.Float)
                 {
-                    snap.NumericOperand = BitConverter.Int32BitsToSingle(e.effect);
+                    snap.NumericOperand = BitConverter.Int32BitsToSingle(e.Raw);
                 }
                 else if (dataType == EDataType.UInt)
                 {
-                    snap.NumericOperand = unchecked((uint)e.effect);
+                    snap.NumericOperand = unchecked((uint)e.Raw);
                 }
                 else
                 {
-                    snap.NumericOperand = e.effect;
+                    snap.NumericOperand = e.Raw;
                 }
 
                 dst.Add(snap);

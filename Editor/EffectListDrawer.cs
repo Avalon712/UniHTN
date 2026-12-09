@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UniHTN.Attributes;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
@@ -13,6 +14,16 @@ namespace UniHTN.Editor
     {
         private static readonly Dictionary<string, ReorderableList> Lists = new Dictionary<string, ReorderableList>();
 
+        public static float GetHeight(SerializedProperty listProperty)
+        {
+            if (listProperty == null || !listProperty.isArray)
+            {
+                return EditorGUIUtility.singleLineHeight;
+            }
+
+            return GetOrCreateList(listProperty).GetHeight();
+        }
+
         public static void DrawLayout(SerializedProperty listProperty)
         {
             if (listProperty == null || !listProperty.isArray)
@@ -23,24 +34,30 @@ namespace UniHTN.Editor
             GetOrCreateList(listProperty).DoLayoutList();
         }
 
-        internal static string FormatBrief(Effect effect)
+        public static void Draw(Rect position, SerializedProperty listProperty)
         {
-            if (effect == null)
+            if (listProperty == null || !listProperty.isArray)
             {
-                return string.Empty;
+                EditorGUI.PropertyField(position, listProperty, true);
+                return;
             }
 
-            string keyName = WorldKeyLookup.GetDisplayName(effect.worldKey & 0xFFFFFFu);
+            GetOrCreateList(listProperty).DoList(position);
+        }
+
+        internal static string FormatBrief(Effect effect)
+        {
+            string keyName = WorldKeyLookup.GetDisplayName(effect.WorldKey & 0xFFFFFFu);
             if (keyName.Contains('.'))
             {
                 int dot = keyName.LastIndexOf('.');
                 keyName = keyName.Substring(dot + 1);
             }
 
-            WorldKeyLookup.TryResolve(effect.worldKey, out _, out EDataType dataType);
-            string value = FormatRaw(dataType, effect.effect);
+            WorldKeyLookup.TryResolve(effect.WorldKey, out _, out EDataType dataType);
+            string value = FormatRaw(dataType, effect.Raw);
 
-            switch (effect.type)
+            switch (effect.Type)
             {
                 case EEffectType.Custom:
                     return $"{keyName} (Custom) {value}";
@@ -132,9 +149,7 @@ namespace UniHTN.Editor
                     listProp.arraySize++;
                     SerializedProperty created = listProp.GetArrayElementAtIndex(listProp.arraySize - 1);
                     uint packed = options.Count > 0 ? options[0].Packed & 0xFFFFFFu : 0u;
-                    created.FindPropertyRelative("worldKey").longValue = packed;
-                    created.FindPropertyRelative("type").enumValueIndex = (int)EEffectType.Set;
-                    created.FindPropertyRelative("effect").intValue = 0;
+                    created.ulongValue = Effect.Pack(packed, EEffectType.Set, 0);
                     listProp.serializedObject.ApplyModifiedProperties();
                 }
             };
@@ -145,17 +160,10 @@ namespace UniHTN.Editor
 
         private static void DrawEffectRow(Rect rect, SerializedProperty element, SerializedProperty listProp, int index)
         {
-            SerializedProperty keyProp = element.FindPropertyRelative("worldKey");
-            SerializedProperty typeProp = element.FindPropertyRelative("type");
-            SerializedProperty effectProp = element.FindPropertyRelative("effect");
-            if (keyProp == null || typeProp == null || effectProp == null)
-            {
-                return;
-            }
-
-            uint worldKey = unchecked((uint)keyProp.longValue) & 0xFFFFFFu;
-            var type = (EEffectType)typeProp.enumValueIndex;
-            int raw = effectProp.intValue;
+            Effect packed = element.ulongValue;
+            uint worldKey = packed.WorldKey & 0xFFFFFFu;
+            EEffectType type = packed.Type;
+            int raw = packed.Raw;
 
             List<WorldKeyLookup.WorldKeyOption> options = WorldKeyLookup.GetAllOptions();
             UnityEngine.Object target = listProp.serializedObject.targetObject;
@@ -175,11 +183,9 @@ namespace UniHTN.Editor
             if (EditorGUI.EndChangeCheck())
             {
                 worldKey = nextKey;
-                keyProp.longValue = worldKey;
                 raw = DefaultRaw(dataType);
-                effectProp.intValue = raw;
                 type = ClampType(type, dataType);
-                typeProp.enumValueIndex = (int)type;
+                element.ulongValue = Effect.Pack(worldKey, type, raw);
                 listProp.serializedObject.ApplyModifiedProperties();
                 EditorUtility.SetDirty(listProp.serializedObject.targetObject);
             }
@@ -206,13 +212,12 @@ namespace UniHTN.Editor
             if (EditorGUI.EndChangeCheck())
             {
                 type = allowed[Mathf.Clamp(next, 0, allowed.Length - 1)];
-                typeProp.enumValueIndex = (int)type;
                 if ((type == EEffectType.Divide || type == EEffectType.Modulo) && IsZeroOperand(dataType, raw))
                 {
                     raw = DefaultNonZero(dataType);
-                    effectProp.intValue = raw;
                 }
 
+                element.ulongValue = Effect.Pack(worldKey, type, raw);
                 listProp.serializedObject.ApplyModifiedProperties();
                 EditorUtility.SetDirty(listProp.serializedObject.targetObject);
             }
@@ -230,7 +235,8 @@ namespace UniHTN.Editor
                         nextRaw = DefaultNonZero(dataType);
                     }
 
-                    effectProp.intValue = nextRaw;
+                    raw = nextRaw;
+                    element.ulongValue = Effect.Pack(worldKey, type, raw);
                     listProp.serializedObject.ApplyModifiedProperties();
                     EditorUtility.SetDirty(listProp.serializedObject.targetObject);
                 }
@@ -344,6 +350,31 @@ namespace UniHTN.Editor
                 default:
                     return EditorGUI.IntField(rect, raw);
             }
+        }
+    }
+
+    [CustomPropertyDrawer(typeof(ListEffectAttribute))]
+    public sealed class EffectPropertyDrawer : PropertyDrawer
+    {
+        public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
+        {
+            if (property == null || !property.isArray)
+            {
+                return EditorGUI.GetPropertyHeight(property, label, true);
+            }
+
+            return EffectListDrawer.GetHeight(property);
+        }
+
+        public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
+        {
+            if (property == null || !property.isArray)
+            {
+                EditorGUI.PropertyField(position, property, label, true);
+                return;
+            }
+
+            EffectListDrawer.Draw(position, property);
         }
     }
 }

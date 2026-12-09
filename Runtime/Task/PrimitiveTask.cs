@@ -9,8 +9,8 @@ namespace UniHTN
         [SerializeField, ListCondition]
         internal List<ulong> preconditions = new List<ulong>();
         
-        [SerializeField]
-        internal List<Effect> effects = new List<Effect>();
+        [SerializeField, ListEffect]
+        internal List<ulong> effects = new List<ulong>();
         
         internal ETaskExecuteStatus Execute(PlanAgent agent)
         {
@@ -37,8 +37,9 @@ namespace UniHTN
         
         private void WriteEffects(WorldState world)
         {
-            foreach (Effect effect in effects)
+            for (int i = 0; i < effects.Count; i++)
             {
+                Effect effect = effects[i];
                 world.ApplyEffect(effect);
             }
         }

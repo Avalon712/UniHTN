@@ -7,6 +7,8 @@ namespace UniHTN
     /// </summary>
     public sealed class PlanAgent
     {
+        private Blackboard _blackboard;
+        
         public readonly WorldState world;
         
         internal readonly Plan plan;
@@ -16,6 +18,18 @@ namespace UniHTN
         public readonly GameObject go;
         
         public readonly Transform transform;
+
+        public Blackboard blackboard
+        {
+            get
+            {
+                if (_blackboard == null)
+                    _blackboard = new Blackboard();
+                return _blackboard;
+            }
+        }
+
+        internal Blackboard existingBlackboard => _blackboard;
         
         public bool enabled { get; internal set; }
         

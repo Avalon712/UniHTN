@@ -6,13 +6,15 @@ using UnityEngine;
 namespace UniHTN.Editor
 {
     /// <summary>
-    /// 运行时调试：查看全部 PlanAgent 的世界状态与计划队列。
+    /// 运行时调试：查看全部 PlanAgent 的世界状态、Blackboard 与计划队列。
     /// </summary>
     public sealed class RuntimeDebugWindow : EditorWindow
     {
         private readonly List<PlanAgent> _agents = new List<PlanAgent>();
         private readonly List<KeyValuePair<WorldKey, int>> _worldEntries = new List<KeyValuePair<WorldKey, int>>();
         private readonly List<PrimitiveTask> _planTasks = new List<PrimitiveTask>();
+        private readonly Dictionary<PlanAgent, BlackboardViewState> _blackboardViews = new Dictionary<PlanAgent, BlackboardViewState>();
+        private readonly List<PlanAgent> _blackboardViewPrune = new List<PlanAgent>();
 
         private PlanAgent _selected;
         private PrimitiveTask _selectedTask;
@@ -52,6 +54,7 @@ namespace UniHTN.Editor
                 _selected = null;
                 _selectedTask = null;
                 _agents.Clear();
+                _blackboardViews.Clear();
                 _status = "Enter Play Mode to inspect agents.";
             }
 
@@ -113,6 +116,25 @@ namespace UniHTN.Editor
             {
                 _selected = null;
                 _selectedTask = null;
+            }
+
+            PruneBlackboardViews();
+        }
+
+        private void PruneBlackboardViews()
+        {
+            _blackboardViewPrune.Clear();
+            foreach (KeyValuePair<PlanAgent, BlackboardViewState> pair in _blackboardViews)
+            {
+                if (pair.Key == null || pair.Key.disposed || !_agents.Contains(pair.Key))
+                {
+                    _blackboardViewPrune.Add(pair.Key);
+                }
+            }
+
+            for (int i = 0; i < _blackboardViewPrune.Count; i++)
+            {
+                _blackboardViews.Remove(_blackboardViewPrune[i]);
             }
         }
 
@@ -217,6 +239,8 @@ namespace UniHTN.Editor
             EditorGUILayout.Space(6);
             DrawWorldState(_selected);
             EditorGUILayout.Space(6);
+            DrawBlackboard(_selected);
+            EditorGUILayout.Space(6);
             DrawPlan(_selected);
             if (_selectedTask != null)
             {
@@ -288,6 +312,27 @@ namespace UniHTN.Editor
                 string value = FormatRaw(key.Type, raw);
                 EditorGUILayout.LabelField($"{name}  [{key.Type}]  =  {value}", EditorStyles.miniLabel);
             }
+        }
+
+        private void DrawBlackboard(PlanAgent agent)
+        {
+            Blackboard blackboard = agent.existingBlackboard;
+            int count = blackboard != null ? blackboard.Count : 0;
+            EditorGUILayout.LabelField($"Blackboard ({count})", EditorStyles.boldLabel);
+            if (blackboard == null || count == 0)
+            {
+                EditorGUILayout.LabelField("(empty)", EditorStyles.miniLabel);
+                return;
+            }
+
+            if (!_blackboardViews.TryGetValue(agent, out BlackboardViewState state))
+            {
+                state = new BlackboardViewState();
+                _blackboardViews.Add(agent, state);
+            }
+
+            float width = Mathf.Max(80f, position.width - _leftWidth - 48f);
+            BlackboardValueGUI.Draw(blackboard, state, width);
         }
 
         private void DrawPlan(PlanAgent agent)

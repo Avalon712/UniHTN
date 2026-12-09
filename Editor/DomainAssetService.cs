@@ -289,7 +289,7 @@ namespace UniHTN.Editor
                 domain,
                 string.IsNullOrWhiteSpace(name) ? concreteType.Name : name);
             task.preconditions = new List<ulong>();
-            task.effects = new List<Effect>();
+            task.effects = new List<ulong>();
             Undo.RegisterCreatedObjectUndo(task, "Create Primitive Task");
             AddSubAsset(domain, task, saveAssets);
             return task;
@@ -598,10 +598,7 @@ namespace UniHTN.Editor
                         for (int e = 0; e < primitive.effects.Count; e++)
                         {
                             Effect effect = primitive.effects[e];
-                            if (effect != null)
-                            {
-                                AddKey(effect.worldKey);
-                            }
+                            AddKey(effect.WorldKey);
                         }
                     }
                 }

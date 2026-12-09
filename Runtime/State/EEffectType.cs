@@ -1,6 +1,6 @@
 ﻿namespace UniHTN
 {
-    public enum EEffectType
+    public enum EEffectType : byte
     {
         /// <summary>
         /// 自定义，由动作执行完后自定义影响结果

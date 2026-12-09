@@ -21,11 +21,16 @@ namespace UniHTN.Editor
         private const float KeyActionColumnWidth = 28f;
         private const float KeyColumnPad = 6f;
         private const float KeyColumnDividerWidth = 8f;
-        private const int KeyColumnCount = 5; // Index / 名称 / 类型 / Value / 引用
-        private const int KeyFlexColumn = 1; // 名称列吸收剩余宽度
-        private static readonly float[] KeyColumnMinWidths = { 48f, 100f, 88f, 108f, 48f };
-        private static readonly float[] KeyColumnDefaultWidths = { 56f, 180f, 100f, 120f, 56f };
-        private static readonly string[] KeyColumnTitles = { "Index", "Name", "Type", "Value", "Refs" };
+        private const int KeyColumnCount = 5; // Index / 名称 / 类型 / 引用 / 备注
+        private const int ColIndex = 0;
+        private const int ColName = 1;
+        private const int ColType = 2;
+        private const int ColRefs = 3;
+        private const int ColComment = 4;
+        private const int KeyFlexColumn = ColComment;
+        private static readonly float[] KeyColumnMinWidths = { 48f, 80f, 72f, 40f, 80f };
+        private static readonly float[] KeyColumnDefaultWidths = { 56f, 160f, 88f, 48f, 220f };
+        private static readonly string[] KeyColumnTitles = { "Index", "Name", "Type", "Refs", "Comment" };
 
         private WorldKeyEditor _editor => WorldKeyEditor.Instance;
 
@@ -706,14 +711,13 @@ namespace UniHTN.Editor
             DrawRowBackground(row, selected, rowIndex);
 
             KeyColumnLayout layout = LayoutKeyColumns(row);
-            uint packed = WorldKeyEditor.Pack(tag.id, key.index, key.DataType);
             int refs = _editor.GetReferenceCount(tag.id, key.index);
 
-            Rect indexRect = layout.Columns[0];
-            Rect nameRect = Inset(layout.Columns[1], 2f, 2f);
-            Rect typeRect = Inset(layout.Columns[2], 2f, 2f);
-            Rect valueRect = layout.Columns[3];
-            Rect refsRect = layout.Columns[4];
+            Rect indexRect = layout.Columns[ColIndex];
+            Rect nameRect = Inset(layout.Columns[ColName], 2f, 2f);
+            Rect typeRect = Inset(layout.Columns[ColType], 2f, 2f);
+            Rect refsRect = layout.Columns[ColRefs];
+            Rect commentRect = Inset(layout.Columns[ColComment], 2f, 2f);
             Rect viewRect = Inset(layout.Action, 2f, 2f);
 
             GUI.Label(indexRect, key.index.ToString(), Styles.KeyCellMuted);
@@ -728,15 +732,15 @@ namespace UniHTN.Editor
                 TryFocusRenameControl(KeyRenameControl);
 
                 GUI.Label(typeRect, key.DataType.ToString(), Styles.KeyCellMuted);
-                GUI.Label(valueRect, $"0x{packed:X6}", Styles.KeyCellMono);
                 GUI.Label(refsRect, refs.ToString(), Styles.KeyCellMuted);
+                GUI.Label(commentRect, key.comment ?? string.Empty, Styles.KeyCellLabel);
                 return;
             }
 
             GUI.Label(nameRect, key.name, selected ? Styles.KeyCellLabelSelected : Styles.KeyCellLabel);
             DrawDataTypeCell(typeRect, tag, key, selected);
-            GUI.Label(valueRect, $"0x{packed:X6}", Styles.KeyCellMono);
             GUI.Label(refsRect, refs.ToString(), Styles.KeyCellMuted);
+            DrawCommentCell(commentRect, key, selected);
 
             if (DrawSubtleIconButton(viewRect, _viewRefContent, _viewRefTexture, selected))
             {
@@ -746,7 +750,9 @@ namespace UniHTN.Editor
 
             if (Event.current.type == EventType.MouseDown && row.Contains(Event.current.mousePosition))
             {
-                if (viewRect.Contains(Event.current.mousePosition) || typeRect.Contains(Event.current.mousePosition))
+                if (viewRect.Contains(Event.current.mousePosition)
+                    || typeRect.Contains(Event.current.mousePosition)
+                    || (selected && commentRect.Contains(Event.current.mousePosition)))
                 {
                     return;
                 }
@@ -784,7 +790,7 @@ namespace UniHTN.Editor
         private void LoadKeyColumnWidths()
         {
             _keyColumnWidths = new float[KeyColumnCount];
-            string raw = HtnEditorSettings.Current.worldKeysColumnWidths;
+            string raw = HtnEditorSettings.Current.worldKeysColumnWidthsV5;
             string[] parts = string.IsNullOrEmpty(raw) ? null : raw.Split(',');
             for (int i = 0; i < KeyColumnCount; i++)
             {
@@ -815,7 +821,7 @@ namespace UniHTN.Editor
                 return;
             }
 
-            HtnEditorSettings.Current.worldKeysColumnWidths = string.Join(",", _keyColumnWidths);
+            HtnEditorSettings.Current.worldKeysColumnWidthsV5 = string.Join(",", _keyColumnWidths);
             HtnEditorSettings.Save();
         }
 
@@ -1047,6 +1053,23 @@ namespace UniHTN.Editor
             {
                 Rect activator = ContentToWindowRect(rect);
                 ShowDataTypeMenu(activator, tag, key);
+            }
+        }
+
+        private static void DrawCommentCell(Rect rect, KeyDefinition key, bool selected)
+        {
+            string comment = key.comment ?? string.Empty;
+            if (!selected)
+            {
+                GUI.Label(rect, comment, Styles.KeyCellLabel);
+                return;
+            }
+
+            EditorGUI.BeginChangeCheck();
+            string next = EditorGUI.TextField(rect, comment);
+            if (EditorGUI.EndChangeCheck())
+            {
+                key.comment = next ?? string.Empty;
             }
         }
 
@@ -1298,8 +1321,7 @@ namespace UniHTN.Editor
                 return true;
             }
 
-            uint packed = WorldKeyEditor.Pack(tag.id, key.index, key.DataType);
-            string haystack = $"{key.name} {key.DataType} {key.index} 0x{packed:X6} {packed}";
+            string haystack = $"{key.name} {key.DataType} {key.index} {key.comment}";
             return MatchesRegex(haystack, _keySearch, ref _keySearchError);
         }
 

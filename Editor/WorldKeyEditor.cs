@@ -564,6 +564,7 @@ namespace UniHTN.Editor
                 for (int k = 0; k < keys.Count; k++)
                 {
                     KeyDefinition key = keys[k];
+                    AppendXmlSummary(sb, key.comment, "            ");
                     uint packed = Pack(tag.id, key.index, key.DataType);
                     sb.Append("            ");
                     sb.Append(key.name);
@@ -584,6 +585,37 @@ namespace UniHTN.Editor
             sb.AppendLine("    }");
             sb.AppendLine("}");
             return sb.ToString();
+        }
+
+        private static void AppendXmlSummary(StringBuilder sb, string comment, string indent)
+        {
+            if (string.IsNullOrWhiteSpace(comment))
+            {
+                return;
+            }
+
+            string[] lines = comment.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            sb.Append(indent);
+            sb.AppendLine("/// <summary>");
+            for (int i = 0; i < lines.Length; i++)
+            {
+                sb.Append(indent);
+                sb.Append("/// ");
+                sb.AppendLine(EscapeXml(lines[i]));
+            }
+
+            sb.Append(indent);
+            sb.AppendLine("/// </summary>");
+        }
+
+        private static string EscapeXml(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return string.Empty;
+            }
+
+            return text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
         }
 
         public TagDefinition FindTagById(int tagId)
@@ -740,17 +772,14 @@ namespace UniHTN.Editor
             }
 
             SerializedProperty iterator = so.GetIterator();
-            // enterChildren=true：进入 effects / methods 等嵌套，才能看到 Effect.worldKey、methods.preconditions
+            // enterChildren=true：进入 methods 等嵌套，才能看到 Condition / Effect 打包值
             bool enterChildren = true;
             while (iterator.Next(enterChildren))
             {
                 visitor(iterator, so);
 
                 // 已在 visitor 内完整处理的数组，不再下钻，避免重复计数
-                bool handledArray = iterator.isArray
-                    && iterator.propertyType != SerializedPropertyType.String
-                    && (HasAttributeOnField(so, iterator, typeof(ListConditionAttribute))
-                        || HasAttributeOnField(so, iterator, typeof(ListWorldKeyAttribute)));
+                bool handledArray = IsPackedKeyArray(so, iterator);
                 enterChildren = !handledArray;
             }
         }
@@ -759,15 +788,13 @@ namespace UniHTN.Editor
         {
             if (property.isArray && property.propertyType != SerializedPropertyType.String)
             {
-                if (HasAttributeOnField(so, property, typeof(ListConditionAttribute)))
+                if (HasAttributeOnField(so, property, typeof(ListConditionAttribute))
+                    || HasAttributeOnField(so, property, typeof(ListEffectAttribute)))
                 {
                     for (int i = 0; i < property.arraySize; i++)
                     {
-                        SerializedProperty element = property.GetArrayElementAtIndex(i);
-                        if (element.propertyType == SerializedPropertyType.Integer || IsULongProperty(element))
+                        if (TryReadPackedKey(property.GetArrayElementAtIndex(i), out uint key))
                         {
-                            ulong condition = ReadULong(element);
-                            uint key = (uint)(condition >> 40);
                             AddReference(key);
                         }
                     }
@@ -790,7 +817,6 @@ namespace UniHTN.Editor
                 }
             }
 
-            // Effect.worldKey
             if (property.name == "worldKey" && property.propertyType == SerializedPropertyType.Integer)
             {
                 AddReference(UncheckedUInt(property.longValue));
@@ -806,25 +832,21 @@ namespace UniHTN.Editor
         {
             if (property.isArray && property.propertyType != SerializedPropertyType.String)
             {
-                if (HasAttributeOnField(so, property, typeof(ListConditionAttribute)))
+                if (HasAttributeOnField(so, property, typeof(ListConditionAttribute))
+                    || HasAttributeOnField(so, property, typeof(ListEffectAttribute)))
                 {
+                    WorldKeyRefKind kind = HasAttributeOnField(so, property, typeof(ListEffectAttribute))
+                        ? WorldKeyRefKind.Effect
+                        : WorldKeyRefKind.Condition;
                     for (int i = 0; i < property.arraySize; i++)
                     {
-                        SerializedProperty element = property.GetArrayElementAtIndex(i);
-                        if (element.propertyType != SerializedPropertyType.Integer && !IsULongProperty(element))
-                        {
-                            continue;
-                        }
-
-                        ulong condition = ReadULong(element);
-                        uint key = (uint)(condition >> 40) & 0xFFFFFFu;
-                        if (key != targetKey)
+                        if (!TryReadPackedKey(property.GetArrayElementAtIndex(i), out uint key) || key != targetKey)
                         {
                             continue;
                         }
 
                         results.Add(CreateReference(
-                            WorldKeyRefKind.Condition,
+                            kind,
                             asset,
                             $"{property.propertyPath}[{i}]"));
                     }
@@ -933,10 +955,7 @@ namespace UniHTN.Editor
                     changed = true;
                 }
 
-                bool handledArray = iterator.isArray
-                    && iterator.propertyType != SerializedPropertyType.String
-                    && (HasAttributeOnField(so, iterator, typeof(ListConditionAttribute))
-                        || HasAttributeOnField(so, iterator, typeof(ListWorldKeyAttribute)));
+                bool handledArray = IsPackedKeyArray(so, iterator);
                 enterChildren = !handledArray;
             }
 
@@ -954,22 +973,21 @@ namespace UniHTN.Editor
             bool changed = false;
             if (property.isArray && property.propertyType != SerializedPropertyType.String)
             {
-                if (HasAttributeOnField(so, property, typeof(ListConditionAttribute)))
+                if (HasAttributeOnField(so, property, typeof(ListConditionAttribute))
+                    || HasAttributeOnField(so, property, typeof(ListEffectAttribute)))
                 {
                     for (int i = 0; i < property.arraySize; i++)
                     {
                         SerializedProperty element = property.GetArrayElementAtIndex(i);
-                        if (element.propertyType == SerializedPropertyType.Integer || IsULongProperty(element))
+                        if (!TryReadPackedKey(element, out uint key) || key != oldKey)
                         {
-                            ulong condition = ReadULong(element);
-                            uint key = (uint)(condition >> 40);
-                            if (key == oldKey)
-                            {
-                                ulong rewritten = (condition & 0xFFFFFFFFFFUL) | ((ulong)newKey << 40);
-                                WriteULong(element, rewritten);
-                                changed = true;
-                            }
+                            continue;
                         }
+
+                        ulong packed = ReadULong(element);
+                        ulong rewritten = (packed & 0xFFFFFFFFFFUL) | ((ulong)newKey << 40);
+                        WriteULong(element, rewritten);
+                        changed = true;
                     }
 
                     return changed;
@@ -1136,6 +1154,28 @@ namespace UniHTN.Editor
             }
 
             return null;
+        }
+
+        private static bool IsPackedKeyArray(SerializedObject so, SerializedProperty property)
+        {
+            return property.isArray
+                && property.propertyType != SerializedPropertyType.String
+                && (HasAttributeOnField(so, property, typeof(ListConditionAttribute))
+                    || HasAttributeOnField(so, property, typeof(ListEffectAttribute))
+                    || HasAttributeOnField(so, property, typeof(ListWorldKeyAttribute)));
+        }
+
+        private static bool TryReadPackedKey(SerializedProperty element, out uint key)
+        {
+            key = 0;
+            if (element == null
+                || (element.propertyType != SerializedPropertyType.Integer && !IsULongProperty(element)))
+            {
+                return false;
+            }
+
+            key = (uint)(ReadULong(element) >> 40) & 0xFFFFFFu;
+            return true;
         }
 
         private static bool IsULongProperty(SerializedProperty property)
@@ -1427,6 +1467,7 @@ namespace UniHTN.Editor
         public int index;
         public string name = string.Empty;
         public string dataType = nameof(EDataType.Int);
+        public string comment = string.Empty;
 
         public EDataType DataType
         {

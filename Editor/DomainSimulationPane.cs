@@ -292,7 +292,7 @@ namespace UniHTN.Editor
                 for (int e = 0; e < task.effects.Count; e++)
                 {
                     Effect effect = task.effects[e];
-                    if (effect == null || effect.type == EEffectType.Custom)
+                    if (effect.Type == EEffectType.Custom)
                     {
                         continue;
                     }

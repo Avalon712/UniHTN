@@ -37,7 +37,7 @@ namespace UniHTN.Editor
 
             public float worldKeysTagPaneWidth = 220f;
             public bool worldKeysAutoSave = true;
-            public string worldKeysColumnWidths = string.Empty;
+            public string worldKeysColumnWidthsV5 = string.Empty;
 
             public TagUiEntry[] worldKeyTagUi = Array.Empty<TagUiEntry>();
         }
@@ -208,7 +208,7 @@ namespace UniHTN.Editor
             data.worldKeyTagUi ??= Array.Empty<TagUiEntry>();
             data.lastDomainPath ??= string.Empty;
             data.graphBgColor ??= string.Empty;
-            data.worldKeysColumnWidths ??= string.Empty;
+            data.worldKeysColumnWidthsV5 ??= string.Empty;
         }
 
         /// <summary>仅在尚无 EditorSettings.json 时，把旧 EditorPrefs 迁入一次并删除对应键。</summary>
@@ -258,8 +258,7 @@ namespace UniHTN.Editor
                     "UniHTN.WorldKeys.TagPaneWidth", data.worldKeysTagPaneWidth);
                 data.worldKeysAutoSave = UnityEditor.EditorPrefs.GetBool(
                     "UniHTN.WorldKeys.AutoSave", data.worldKeysAutoSave);
-                data.worldKeysColumnWidths = UnityEditor.EditorPrefs.GetString(
-                    "UniHTN.WorldKeys.KeyColumnWidths.v4", data.worldKeysColumnWidths);
+                UnityEditor.EditorPrefs.DeleteKey("UniHTN.WorldKeys.KeyColumnWidths.v4");
 
                 string[] keys =
                 {

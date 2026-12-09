@@ -1,35 +1,76 @@
 ﻿using System;
+using System.Runtime.CompilerServices;
 
 namespace UniHTN
 {
-    [Serializable]
-    internal sealed class Effect
+    /// <summary>
+    /// | WorldKey(3B) | Type(1B) | Effect(4B) |
+    /// 只在栈上使用；序列化形态是 <c>List&lt;ulong&gt;</c>。
+    /// </summary>
+    public readonly ref struct Effect
     {
-        public uint worldKey;
-        public EEffectType type;
-        public int effect;
+        public readonly ulong value;
+
+        public uint WorldKey
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => (uint)(value >> 40);
+        }
+
+        public EEffectType Type
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => (EEffectType)(byte)(value >> 32);
+        }
+
+        /// <summary>Effect 操作数，4 字节原样保存。</summary>
+        public int Raw
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => (int)value;
+        }
+
+        public Effect(ulong value)
+        {
+            this.value = value;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator Effect(ulong value) => new Effect(value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static implicit operator ulong(Effect effect) => effect.value;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Pack(uint worldKey, EEffectType type, int raw)
+        {
+            return ((ulong)(worldKey & 0xFFFFFFu) << 40) | ((ulong)(byte)type << 32) | (uint)raw;
+        }
 
         public void Apply(WorldState world)
         {
-            if (type == EEffectType.Custom) return;
-
-            WorldKey key = worldKey;
-
-            if (type == EEffectType.Set || type == EEffectType.Unsatisfy)
+            if (Type == EEffectType.Custom)
             {
-                world.RawSet(key, effect);
+                return;
+            }
+
+            WorldKey key = WorldKey;
+
+            if (Type == EEffectType.Set || Type == EEffectType.Unsatisfy)
+            {
+                world.RawSet(key, Raw);
                 return;
             }
 
             world.TryRawGet(key, out int old);
 
-            if (type == EEffectType.Invert)
+            if (Type == EEffectType.Invert)
             {
                 world.RawSet(key, old != 0 ? 0 : 1);
                 return;
             }
 
-            if (!TryApply(key.Type, old, effect, type, out int next))
+            if (!TryApply(key.Type, old, Raw, Type, out int next))
             {
                 return;
             }
