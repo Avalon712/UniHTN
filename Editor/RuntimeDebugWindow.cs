@@ -6,7 +6,7 @@ using UnityEngine;
 namespace UniHTN.Editor
 {
     /// <summary>
-    /// 运行时调试：查看全部 PlanAgent 的世界状态、Blackboard 与计划队列。
+    /// 运行时调试：查看并修改 PlanAgent 的世界状态与 Blackboard，计划队列只读。
     /// </summary>
     public sealed class RuntimeDebugWindow : EditorWindow
     {
@@ -20,8 +20,6 @@ namespace UniHTN.Editor
         private PrimitiveTask _selectedTask;
         private Vector2 _leftScroll;
         private Vector2 _rightScroll;
-        private Vector2 _planScroll;
-        private Vector2 _detailScroll;
         private float _leftWidth = 220f;
         private bool _draggingSplit;
         private string _status = "Enter Play Mode to inspect agents.";
@@ -68,7 +66,12 @@ namespace UniHTN.Editor
                 return;
             }
 
-            // 播放中持续刷新
+            // 正在输入或拖动数值时不刷新，避免把半截内容冲掉
+            if (GUIUtility.keyboardControl != 0 || GUIUtility.hotControl != 0)
+            {
+                return;
+            }
+
             Repaint();
         }
 
@@ -96,9 +99,17 @@ namespace UniHTN.Editor
             }
 
             GUILayout.FlexibleSpace();
+            if (EditorApplication.isPlaying)
+            {
+                GUILayout.Label(_agents.Count + " agents", EditorStyles.miniLabel);
+                GUILayout.Space(8f);
+            }
+
             GUILayout.Label(
-                EditorApplication.isPlaying ? "Play Mode" : "Edit Mode",
-                EditorStyles.toolbarButton);
+                EditorApplication.isPlaying
+                    ? (EditorApplication.isPaused ? "Paused" : "Playing")
+                    : "Edit Mode",
+                EditorStyles.miniLabel);
             EditorGUILayout.EndHorizontal();
         }
 
@@ -254,31 +265,32 @@ namespace UniHTN.Editor
 
         private void DrawAgentHeader(PlanAgent agent)
         {
-            EditorGUILayout.LabelField("Agent", EditorStyles.boldLabel);
+            BeginSection("Agent");
             using (new EditorGUI.DisabledScope(true))
             {
                 EditorGUILayout.ObjectField("Domain", agent.domain, typeof(Domain), false);
+                EditorGUILayout.Toggle("Enabled", agent.enabled);
+                EditorGUILayout.Toggle("Disposed", agent.disposed);
             }
 
-            EditorGUILayout.LabelField("Enabled", agent.enabled ? "Yes" : "No");
-            EditorGUILayout.LabelField("Disposed", agent.disposed ? "Yes" : "No");
-
-            Rect goRect = EditorGUILayout.GetControlRect();
-            EditorGUI.ObjectField(goRect, "GameObject", agent.go, typeof(GameObject), true);
-            // 双击 ObjectField 在场景中定位
-            if (Event.current.type == EventType.MouseDown
-                && Event.current.clickCount == 2
-                && goRect.Contains(Event.current.mousePosition)
-                && agent.go != null)
+            Rect row = EditorGUILayout.GetControlRect();
+            const float buttonWidth = 64f;
+            var field = new Rect(row.x, row.y, Mathf.Max(40f, row.width - buttonWidth - 6f), row.height);
+            var button = new Rect(field.xMax + 6f, row.y, buttonWidth, row.height);
+            using (new EditorGUI.DisabledScope(true))
             {
-                FocusAgentGameObject(agent.go);
-                Event.current.Use();
+                EditorGUI.ObjectField(field, "GameObject", agent.go, typeof(GameObject), true);
             }
 
-            if (GUILayout.Button("Focus GameObject in Scene", GUILayout.Width(200)) && agent.go != null)
+            using (new EditorGUI.DisabledScope(agent.go == null))
             {
-                FocusAgentGameObject(agent.go);
+                if (GUI.Button(button, "Focus"))
+                {
+                    FocusAgentGameObject(agent.go);
+                }
             }
+
+            EndSection();
         }
 
         private void FocusAgentGameObject(GameObject go)
@@ -291,11 +303,12 @@ namespace UniHTN.Editor
 
         private void DrawWorldState(PlanAgent agent)
         {
-            EditorGUILayout.LabelField("World State", EditorStyles.boldLabel);
+            BeginSection("World State");
             agent.world.CopyTo(_worldEntries);
             if (_worldEntries.Count == 0)
             {
                 EditorGUILayout.LabelField("(empty)", EditorStyles.miniLabel);
+                EndSection();
                 return;
             }
 
@@ -306,11 +319,55 @@ namespace UniHTN.Editor
 
             for (int i = 0; i < _worldEntries.Count; i++)
             {
-                WorldKey key = _worldEntries[i].Key;
-                int raw = _worldEntries[i].Value;
-                string name = WorldKeyLookup.GetDisplayName(key.key);
-                string value = FormatRaw(key.Type, raw);
-                EditorGUILayout.LabelField($"{name}  [{key.Type}]  =  {value}", EditorStyles.miniLabel);
+                DrawWorldRow(agent, _worldEntries[i].Key, _worldEntries[i].Value);
+            }
+
+            EndSection();
+        }
+
+        private static void DrawWorldRow(PlanAgent agent, WorldKey key, int raw)
+        {
+            Rect row = EditorGUILayout.GetControlRect();
+            const float typeWidth = 52f;
+            float labelWidth = Mathf.Clamp(row.width * 0.42f, 96f, 200f);
+            var label = new Rect(row.x, row.y, labelWidth, row.height);
+            var type = new Rect(label.xMax + 4f, row.y, typeWidth, row.height);
+            var field = new Rect(type.xMax + 6f, row.y, Mathf.Max(40f, row.xMax - type.xMax - 6f), row.height);
+
+            EditorGUI.LabelField(label, WorldKeyLookup.GetDisplayName(key.key));
+            EditorGUI.LabelField(type, key.Type.ToString(), EditorStyles.miniLabel);
+
+            EditorGUI.BeginChangeCheck();
+            int next = DrawWorldValue(field, key.Type, raw);
+            if (EditorGUI.EndChangeCheck())
+            {
+                agent.world.RawSet(key, next);
+            }
+        }
+
+        private static int DrawWorldValue(Rect rect, EDataType type, int raw)
+        {
+            switch (type)
+            {
+                case EDataType.Bool:
+                    return EditorGUI.Toggle(rect, raw != 0) ? 1 : 0;
+                case EDataType.Float:
+                    return BitConverter.SingleToInt32Bits(EditorGUI.FloatField(rect, BitConverter.Int32BitsToSingle(raw)));
+                case EDataType.UInt:
+                {
+                    long value = EditorGUI.LongField(rect, (uint)raw);
+                    if (value < 0) value = 0;
+                    if (value > uint.MaxValue) value = uint.MaxValue;
+                    return (int)(uint)value;
+                }
+                case EDataType.Short:
+                    return (short)Mathf.Clamp(EditorGUI.IntField(rect, (short)raw), short.MinValue, short.MaxValue);
+                case EDataType.UShort:
+                    return (ushort)Mathf.Clamp(EditorGUI.IntField(rect, (ushort)raw), 0, ushort.MaxValue);
+                case EDataType.Byte:
+                    return (byte)Mathf.Clamp(EditorGUI.IntField(rect, (byte)raw), 0, byte.MaxValue);
+                default:
+                    return EditorGUI.IntField(rect, raw);
             }
         }
 
@@ -318,10 +375,11 @@ namespace UniHTN.Editor
         {
             Blackboard blackboard = agent.existingBlackboard;
             int count = blackboard != null ? blackboard.Count : 0;
-            EditorGUILayout.LabelField($"Blackboard ({count})", EditorStyles.boldLabel);
+            BeginSection($"Blackboard ({count})");
             if (blackboard == null || count == 0)
             {
                 EditorGUILayout.LabelField("(empty)", EditorStyles.miniLabel);
+                EndSection();
                 return;
             }
 
@@ -333,51 +391,47 @@ namespace UniHTN.Editor
 
             float width = Mathf.Max(80f, position.width - _leftWidth - 48f);
             BlackboardValueGUI.Draw(blackboard, state, width);
+            EndSection();
         }
 
         private void DrawPlan(PlanAgent agent)
         {
-            EditorGUILayout.LabelField("Plan Queue", EditorStyles.boldLabel);
+            BeginSection("Plan");
             agent.plan.CopyTo(_planTasks);
-            EditorGUILayout.LabelField($"Count: {_planTasks.Count}", EditorStyles.miniLabel);
-
-            _planScroll = EditorGUILayout.BeginScrollView(_planScroll, GUILayout.MinHeight(80f), GUILayout.MaxHeight(180f));
             if (_planTasks.Count == 0)
             {
                 EditorGUILayout.LabelField("(empty)", EditorStyles.miniLabel);
+                EndSection();
+                return;
             }
-            else
-            {
-                for (int i = 0; i < _planTasks.Count; i++)
-                {
-                    PrimitiveTask task = _planTasks[i];
-                    string name = task != null ? task.name : "(null)";
-                    bool selected = task != null && task == _selectedTask;
-                    Rect row = GUILayoutUtility.GetRect(1f, 18f, GUILayout.ExpandWidth(true));
-                    if (selected)
-                    {
-                        EditorGUI.DrawRect(row, new Color(1f, 0.55f, 0.15f, 0.35f));
-                    }
 
-                    if (GUI.Button(row, $"{i}. {name}", EditorStyles.miniLabel) && task != null)
-                    {
-                        _selectedTask = task;
-                    }
+            for (int i = 0; i < _planTasks.Count; i++)
+            {
+                PrimitiveTask task = _planTasks[i];
+                string name = task != null ? task.name : "(null)";
+                bool selected = task != null && task == _selectedTask;
+                Rect row = GUILayoutUtility.GetRect(1f, EditorGUIUtility.singleLineHeight, GUILayout.ExpandWidth(true));
+                if (selected && Event.current.type == EventType.Repaint)
+                {
+                    EditorGUI.DrawRect(row, new Color(0.24f, 0.48f, 0.9f, 0.35f));
+                }
+
+                if (GUI.Button(row, $"{i}   {name}", EditorStyles.label) && task != null)
+                {
+                    _selectedTask = task;
                 }
             }
 
-            EditorGUILayout.EndScrollView();
+            EndSection();
         }
 
         private void DrawTaskDetail(PrimitiveTask task)
         {
-            EditorGUILayout.LabelField("Task Detail", EditorStyles.boldLabel);
+            BeginSection(task != null ? task.name : "Task");
             using (new EditorGUI.DisabledScope(true))
             {
                 EditorGUILayout.ObjectField("Asset", task, typeof(PrimitiveTask), false);
             }
-
-            _detailScroll = EditorGUILayout.BeginScrollView(_detailScroll, GUILayout.MinHeight(100f));
 
             EditorGUILayout.LabelField("Preconditions", EditorStyles.miniBoldLabel);
             if (task.preconditions == null || task.preconditions.Count == 0)
@@ -414,7 +468,18 @@ namespace UniHTN.Editor
                 }
             }
 
-            EditorGUILayout.EndScrollView();
+            EndSection();
+        }
+
+        private static void BeginSection(string title)
+        {
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
+        }
+
+        private static void EndSection()
+        {
+            EditorGUILayout.EndVertical();
         }
 
         private void DrawStatusBar()
@@ -425,25 +490,5 @@ namespace UniHTN.Editor
             EditorGUILayout.EndHorizontal();
         }
 
-        private static string FormatRaw(EDataType type, int raw)
-        {
-            switch (type)
-            {
-                case EDataType.Bool:
-                    return raw != 0 ? "true" : "false";
-                case EDataType.Float:
-                    return BitConverter.Int32BitsToSingle(raw).ToString("G");
-                case EDataType.UInt:
-                    return ((uint)raw).ToString();
-                case EDataType.Short:
-                    return ((short)raw).ToString();
-                case EDataType.UShort:
-                    return ((ushort)raw).ToString();
-                case EDataType.Byte:
-                    return ((byte)raw).ToString();
-                default:
-                    return raw.ToString();
-            }
-        }
     }
 }

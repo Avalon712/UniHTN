@@ -88,12 +88,12 @@ namespace UniHTN.Editor
             Entries.Sort(CompareEntries);
             for (int i = 0; i < Entries.Count; i++)
             {
-                DrawEntry(Entries[i].Key, Entries[i].Value, state, width);
+                DrawEntry(blackboard, Entries[i].Key, Entries[i].Value, state, width);
                 GUILayout.Space(2f);
             }
         }
 
-        private static void DrawEntry(string key, object value, BlackboardViewState state, float width)
+        private static void DrawEntry(Blackboard blackboard, string key, object value, BlackboardViewState state, float width)
         {
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             bool expanded = EditorGUILayout.Foldout(state.Expanded(key), key, true);
@@ -131,13 +131,13 @@ namespace UniHTN.Editor
                         editor = Candidates[0];
                     }
 
-                    if (editor != null)
+                    if (editor != null && !editor.Builtin)
                     {
                         DrawEditor(editor, width, value);
                     }
-                    else
+                    else if (BlackboardValueDraw.EditLayout(width, value, out object edited))
                     {
-                        DrawFallback(width, value);
+                        blackboard.Set(key, edited);
                     }
                 }
             }
@@ -159,18 +159,6 @@ namespace UniHTN.Editor
             {
                 EditorGUILayout.HelpBox(editor.GetType().Name + ": " + exception.Message, MessageType.Error);
             }
-        }
-
-        private static void DrawFallback(float width, object value)
-        {
-            Rect rect = GUILayoutUtility.GetRect(1f, EditorGUIUtility.singleLineHeight, GUILayout.ExpandWidth(true));
-            float limit = Mathf.Max(1f, width);
-            if (rect.width > limit)
-            {
-                rect.width = limit;
-            }
-
-            BlackboardValueDraw.Draw(rect, value);
         }
 
         private static int IndexOf(string id)
@@ -234,65 +222,81 @@ namespace UniHTN.Editor
         {
             using (new EditorGUI.DisabledScope(true))
             {
-                switch (value)
-                {
-                    case bool boolean:
-                        EditorGUI.Toggle(rect, boolean);
-                        return;
-                    case char character:
-                        EditorGUI.TextField(rect, character.ToString());
-                        return;
-                    case byte number:
-                        EditorGUI.IntField(rect, number);
-                        return;
-                    case sbyte number:
-                        EditorGUI.IntField(rect, number);
-                        return;
-                    case short number:
-                        EditorGUI.IntField(rect, number);
-                        return;
-                    case ushort number:
-                        EditorGUI.IntField(rect, number);
-                        return;
-                    case int number:
-                        EditorGUI.IntField(rect, number);
-                        return;
-                    case uint number:
-                        EditorGUI.LongField(rect, number);
-                        return;
-                    case long number:
-                        EditorGUI.LongField(rect, number);
-                        return;
-                    case ulong number:
-                        EditorGUI.TextField(rect, number.ToString());
-                        return;
-                    case float number:
-                        EditorGUI.FloatField(rect, number);
-                        return;
-                    case double number:
-                        EditorGUI.DoubleField(rect, number);
-                        return;
-                    case string text:
-                        EditorGUI.TextField(rect, text ?? string.Empty);
-                        return;
-                    case Enum enumValue:
-                        if (Attribute.IsDefined(enumValue.GetType(), typeof(FlagsAttribute), false))
-                        {
-                            EditorGUI.EnumFlagsField(rect, enumValue);
-                        }
-                        else
-                        {
-                            EditorGUI.EnumPopup(rect, enumValue);
-                        }
+                Control(rect, value);
+            }
+        }
 
-                        return;
-                    case UnityEngine.Object unityObject:
-                        EditorGUI.ObjectField(rect, unityObject, value.GetType(), true);
-                        return;
-                    default:
-                        EditorGUI.LabelField(rect, value != null ? value.ToString() : "null");
-                        return;
+        public static bool EditLayout(float width, object value, out object edited)
+        {
+            edited = value;
+            if (value == null)
+            {
+                EditorGUILayout.LabelField("null", EditorStyles.miniLabel);
+                return false;
+            }
+
+            Rect rect = GUILayoutUtility.GetRect(1f, EditorGUIUtility.singleLineHeight, GUILayout.ExpandWidth(true));
+            float limit = Mathf.Max(1f, width);
+            if (rect.width > limit)
+            {
+                rect.width = limit;
+            }
+
+            EditorGUI.BeginChangeCheck();
+            edited = Control(rect, value);
+            return EditorGUI.EndChangeCheck();
+        }
+
+        private static object Control(Rect rect, object value)
+        {
+            switch (value)
+            {
+                case bool boolean:
+                    return EditorGUI.Toggle(rect, boolean);
+                case char character:
+                {
+                    string text = EditorGUI.TextField(rect, character.ToString());
+                    return string.IsNullOrEmpty(text) ? character : text[0];
                 }
+                case byte number:
+                    return (byte)Mathf.Clamp(EditorGUI.IntField(rect, number), 0, byte.MaxValue);
+                case sbyte number:
+                    return (sbyte)Mathf.Clamp(EditorGUI.IntField(rect, number), sbyte.MinValue, sbyte.MaxValue);
+                case short number:
+                    return (short)Mathf.Clamp(EditorGUI.IntField(rect, number), short.MinValue, short.MaxValue);
+                case ushort number:
+                    return (ushort)Mathf.Clamp(EditorGUI.IntField(rect, number), 0, ushort.MaxValue);
+                case int number:
+                    return EditorGUI.IntField(rect, number);
+                case uint number:
+                {
+                    long next = EditorGUI.LongField(rect, number);
+                    if (next < 0) next = 0;
+                    if (next > uint.MaxValue) next = uint.MaxValue;
+                    return (uint)next;
+                }
+                case long number:
+                    return EditorGUI.LongField(rect, number);
+                case ulong number:
+                {
+                    string text = EditorGUI.TextField(rect, number.ToString());
+                    return ulong.TryParse(text, out ulong parsed) ? parsed : number;
+                }
+                case float number:
+                    return EditorGUI.FloatField(rect, number);
+                case double number:
+                    return EditorGUI.DoubleField(rect, number);
+                case string text:
+                    return EditorGUI.TextField(rect, text ?? string.Empty);
+                case Enum enumValue:
+                    return Attribute.IsDefined(enumValue.GetType(), typeof(FlagsAttribute), false)
+                        ? EditorGUI.EnumFlagsField(rect, enumValue)
+                        : EditorGUI.EnumPopup(rect, enumValue);
+                case UnityEngine.Object unityObject:
+                    return EditorGUI.ObjectField(rect, unityObject, value.GetType(), true);
+                default:
+                    EditorGUI.LabelField(rect, value != null ? value.ToString() : "null");
+                    return value;
             }
         }
     }
