@@ -135,7 +135,7 @@ namespace UniHTN.Editor
             _findRefsContent = IconText("Find Refs", "Show references of the selected WorldKey",
                 "Search Icon", "d_SearchIcon", "ViewToolZoom", "d_ViewToolZoom");
             _saveContent = IconText("Save", "Save JSON", "SaveAs", "d_SaveAs");
-            _exportContent = IconText("Export", "Export WorldKeys.g.cs",
+            _exportContent = IconText("Export", "Export WorldKeys.g.cs. Conflicts with HTN/*.htn.json abort the export.",
                 "cs Script Icon", "d_cs Script Icon", "TextAsset Icon", "d_TextAsset Icon");
             _htnKeysContent = IconText("HTN Keys", "Collect WorldKeys from HTN/*.htn.json. Conflicts abort without changes.",
                 "Import", "d_Import", "TextAsset Icon", "d_TextAsset Icon");
@@ -372,15 +372,21 @@ namespace UniHTN.Editor
 
             if (ToolbarButton(_exportContent))
             {
-                if (_editor.TryExport(out string error))
+                if (HtnBuild.ExportLoadedWorldKeys(out string report))
                 {
-                    _editor.Save();
-                    WorldKeyLookup.Invalidate();
                     SetStatus($"Exported {_editor.ExportPath}", MessageType.Info);
                 }
                 else
                 {
-                    SetStatus(error, MessageType.Error);
+                    Debug.LogError(report);
+                    SetStatus("Export failed. WorldKeys.g.cs was not written.", MessageType.Error);
+                    string body = report ?? string.Empty;
+                    if (body.Length > 1800)
+                    {
+                        body = body.Substring(0, 1800) + "\n…完整列表见 Console。";
+                    }
+
+                    EditorUtility.DisplayDialog("Export 失败", body, "OK");
                 }
             }
 

@@ -1,10 +1,11 @@
 ---
 name: unihtn-task-network
 description: >-
-  Authors UniHTN behavior as HTN/*.htn.json, then WorldKeys, primitive task
-  and sensor code, then Domain assets. Use when the user mentions htn.json,
-  task network, WorldKeys.g.cs, HTN Keys, Import HTN, Export HTN, or asks an
-  LLM to design UniHTN domains, primitive tasks, or sensors.
+  Authors UniHTN behavior as HTN/*.htn.json, then calls UniHTN.Editor.HtnBuild
+  to apply WorldKeys, export WorldKeys.g.cs, and generate Domain assets.
+  Use when the user mentions htn.json, task network, WorldKeys.g.cs, HTN Keys,
+  Import HTN, Export HTN, or asks an LLM to design UniHTN domains, primitive
+  tasks, or sensors.
 ---
 
 # UniHTN 任务网络
@@ -16,13 +17,28 @@ description: >-
 ## 工作流
 
 1. 写完整的 `*.htn.json`。先列出全部 WorldKey、原子任务和 Sensor，最后写 `compounds`。
-2. 停下来，让人在 **World Keys Generator** 点 **HTN Keys**。
-   - 成功：人再点 **Export**，得到 `WorldKeys.g.cs`。
-   - 失败：不要改类型、不要自动改名、不要改 `WorldKeys.json`。按报错里的 `Tag.Key` 在 json 中重新命名，然后从头再走这一步。
-3. 等 `WorldKeys.g.cs` 存在后，再编写原子任务和 Sensor。类名与 json 的 `name` 严格一致。
-4. 停下来，让人在 **Domain Editor** 点 **Import HTN**。导入按类名找已编译的子类；找不到或同名有多个类时失败，不要改 json 里的类名去迁就临时名字。
+2. 在已连接的 Unity 编辑器里调用 `UniHTN.Editor.HtnBuild`，不要点菜单，也不要手改 `WorldKeys.json` 或 Domain 资产。用 Unity 的 `execute_code` 执行，并用 `return` 把结果带回：
 
-人参与第 2 步和第 4 步。不要自己点 Unity 菜单，也不要手改 Domain 资产或 `WorldKeys.json`。
+```csharp
+bool ok = UniHTN.Editor.HtnBuild.TryApplyWorldKeys(out string report);
+return ok + "\n" + report;
+```
+
+```csharp
+bool ok = UniHTN.Editor.HtnBuild.TryExportWorldKeys(out string report);
+return ok + "\n" + report;
+```
+
+```csharp
+bool ok = UniHTN.Editor.HtnBuild.TryGenerateDomain(@"绝对路径/HTN/Npc.htn.json", out string report);
+return ok + "\n" + report;
+```
+
+3. 顺序固定为 `TryApplyWorldKeys`，然后 `TryExportWorldKeys`，最后 `TryGenerateDomain`。
+   - WorldKey 冲突（类型不同、备注不同，或仅大小写不同）时，两步都失败。`WorldKeys.json` 保持原样，`WorldKeys.g.cs` 不会被写出。不要改类型，不要自动改名。按报错里的 `Tag.Key` 改 `*.htn.json`，再从 `TryApplyWorldKeys` 重跑。
+   - `TryGenerateDomain` 发现原子任务或 Sensor 还没有同名的已编译子类时，会先在 `Assets/Scripts/{名称}.cs` 生成脚本。类名与 json 的 `name` 一致，已有文件不会被覆盖。
+   - 报告以 `WAIT_COMPILE:` 开头，或这次调用被域重载打断时：等编译结束，再调用同一次 `TryGenerateDomain`。不要另写一个同名类。
+4. Domain 资产生成后，行为仍写在刚才生成的那个文件里。`summary` 是行为说明。非 `Custom` 的 Effect 不要在代码里再写一遍。
 
 ## JSON
 
@@ -64,15 +80,16 @@ description: >-
 - Effect `type`：`Custom`、`Add`、`Subtract`、`Multiply`、`Divide`、`Modulo`、`Invert`、`Set`、`Unsatisfy`。`Invert`、`Unsatisfy`、`Custom` 的 `value` 留空。除法和取模的值不能是 0。
 - `compounds` 必须包含名为 `Root` 的复合任务。Method 按数组顺序尝试，`tasks` 按数组顺序分解。
 - 原子任务、Sensor、Compound 的名字互不重复。Method 的 `tasks` 只能引用这些名字。分解不能成环。
+- 同一个复合任务名字出现在多处 `tasks` 里时，生成的 Domain 会把每一处复制成独立对象。方法里的原子任务仍然共用原来的对象。
 - 条件、Effect、Sensor 用到的 key 必须先出现在 `worldKeys`。
 
 冲突指同一 `Tag.Key` 的类型不同、备注不同，或仅大小写不同。同一份定义重复出现不算冲突。
 
 ## 编写原子任务和 Sensor
 
-只在第 2 步成功并导出 `WorldKeys.g.cs` 之后写代码。
+`TryGenerateDomain` 会先放下同名空类。只改这个文件，不要再新建同名类。
 
-- 类名等于 json 的 `name`。类是具体的 `PrimitiveTask` 或 `Sensor` 子类，并且是 `ScriptableObject`。每个类单独放在与类名相同的 `.cs` 文件里。多个类写在同一个文件时，Unity 只给其中一个写脚本引用，导入出的资产会显示 Missing Script。
+- 类名等于 json 的 `name`，文件名也是这个名字。类是具体的 `PrimitiveTask` 或 `Sensor` 子类。一个文件只放一个类。多个类写在同一个文件时，Unity 只给其中一个写脚本引用，导入出的资产会显示 Missing Script。
 - 行为以 `summary` 为准。WorldKey 使用生成的枚举，不在代码里新造 key，也不把 Blackboard 的 key 写进条件。
 - `OnExecute` 成功返回后，框架会把资产上的 Effect 写入世界状态。非 `Custom` 的 Effect 不要在代码里再写一遍。
 - `Custom` Effect 的结果由代码写入。

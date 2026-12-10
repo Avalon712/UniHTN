@@ -286,7 +286,7 @@ namespace UniHTN.Editor
         }
 
         /// <summary>
-        /// 可链接的已有任务：原子可跨 Method 共享；复合需通过分解环检测，且避免被多 Method 交叉占用。
+        /// 可链接的已有任务：原子可跨 Method 共享；已经出现过的复合任务在连上时会复制。
         /// 排除 Root、源自身、本 Method 已引用的。
         /// </summary>
         public List<BaseTask> GetLinkableExistingTasks(string sourceNodeId, PortLinkKind kind)
@@ -315,25 +315,19 @@ namespace UniHTN.Editor
                     continue;
                 }
 
-                if (owner != null && !DomainAssetService.CanAddTaskToMethod(_domain, owner.Owner, task))
+                bool copyCompound = task is CompoundTask shared
+                                    && DomainAssetService.IsCompoundReferenced(_domain, shared);
+                if (owner != null
+                    && !copyCompound
+                    && !DomainAssetService.CanAddTaskToMethod(_domain, owner.Owner, task))
                 {
                     continue;
                 }
 
-                // 本 Method 已包含则不再列出
-                if (ownerMethod?.tasks != null && ownerMethod.tasks.Contains(task))
+                // 原子任务已在本 Method 中则不再列出；复合任务可以再选，选中后会复制一份
+                if (!copyCompound && ownerMethod?.tasks != null && ownerMethod.tasks.Contains(task))
                 {
                     continue;
-                }
-
-                // 复合任务：图上单节点，避免被多个 Method 链交叉占用
-                if (task is CompoundTask)
-                {
-                    MethodNode compoundOwner = FindMethodOwningTask(task);
-                    if (compoundOwner != null && compoundOwner != owner)
-                    {
-                        continue;
-                    }
                 }
 
                 if (kind == PortLinkKind.SequenceOut && source != null)
@@ -421,20 +415,17 @@ namespace UniHTN.Editor
                 return;
             }
 
+            if (task is CompoundTask sharedCompound
+                && DomainAssetService.IsCompoundReferenced(_domain, sharedCompound))
+            {
+                task = DomainAssetService.DuplicateCompound(_domain, sharedCompound);
+                createdNew = true;
+            }
+
             if (!DomainAssetService.CanAddTaskToMethod(_domain, owner.Owner, task))
             {
                 Debug.LogWarning($"UniHTN: 不能将 {task.name} 加入 Method（Root 或会造成分解环）。");
                 return;
-            }
-
-            if (task is CompoundTask)
-            {
-                MethodNode compoundOwner = FindMethodOwningTask(task);
-                if (compoundOwner != null && compoundOwner != owner)
-                {
-                    Debug.LogWarning($"UniHTN: 复合任务 {task.name} 已被其它 Method 占用。");
-                    return;
-                }
             }
 
             if (method.tasks != null && method.tasks.Contains(task))
@@ -712,6 +703,7 @@ namespace UniHTN.Editor
             if (_domain != null)
             {
                 DomainAssetService.EnsureDefaultRoot(_domain);
+                DomainAssetService.SeparateSharedCompounds(_domain);
             }
 
             Rebuild();
@@ -1031,13 +1023,19 @@ namespace UniHTN.Editor
                 return to is MethodNode method && method.Owner == compound.Task;
             }
 
-            // Method 出港 -> 原子可共享；复合需无分解环，且避免被多方法交叉占用
+            // Method 出港 -> 原子可共享；已出现过的复合任务落下后会复制，不再接到同一个节点
             if (from is MethodNode methodFrom && toIsTask)
             {
                 BaseTask task = GetTask(to);
                 if (task == null)
                 {
                     return false;
+                }
+
+                if (task is CompoundTask sharedCompound
+                    && DomainAssetService.IsCompoundReferenced(_domain, sharedCompound))
+                {
+                    return true;
                 }
 
                 if (!DomainAssetService.CanAddTaskToMethod(_domain, methodFrom.Owner, task))
@@ -1062,8 +1060,7 @@ namespace UniHTN.Editor
                     return true;
                 }
 
-                MethodNode owner = FindMethodOwningTask(task);
-                return owner == null || owner == methodFrom;
+                return FindMethodOwningTask(task) == null;
             }
 
             // 顺序出港：顺序链自环 + 复合分解环
@@ -1081,6 +1078,12 @@ namespace UniHTN.Editor
                     return false;
                 }
 
+                if (toTask is CompoundTask sharedCompound
+                    && DomainAssetService.IsCompoundReferenced(_domain, sharedCompound))
+                {
+                    return true;
+                }
+
                 MethodNode chainOwner = FindMethodOwningOrLeading(fromTask)
                                        ?? FindMethodOwningOrLeading(toTask);
                 if (chainOwner != null
@@ -1089,13 +1092,9 @@ namespace UniHTN.Editor
                     return false;
                 }
 
-                if (toTask is CompoundTask)
+                if (toTask is CompoundTask && FindMethodOwningTask(toTask) != null)
                 {
-                    MethodNode compoundOwner = FindMethodOwningTask(toTask);
-                    if (compoundOwner != null && chainOwner != null && compoundOwner != chainOwner)
-                    {
-                        return false;
-                    }
+                    return false;
                 }
 
                 return true;
@@ -1243,7 +1242,7 @@ namespace UniHTN.Editor
                 }
                 else
                 {
-                    // 复合按资源单节点展开
+                    // 复合任务每个对象只画一个节点；共享引用会先被复制成新对象
                     child = EnsureTaskNode(sub);
                 }
 
@@ -1870,6 +1869,16 @@ namespace UniHTN.Editor
 
             method.tasks = ordered;
             EditorUtility.SetDirty(methodNode.Owner);
+            if (_domain != null && DomainAssetService.SeparateSharedCompounds(_domain))
+            {
+                schedule.Execute(() =>
+                {
+                    if (_domain != null)
+                    {
+                        Rebuild();
+                    }
+                });
+            }
         }
 
         private static BaseTask GetTask(HtnGraphNode node) =>

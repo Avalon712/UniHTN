@@ -548,13 +548,15 @@ namespace UniHTN.Editor
                     continue;
                 }
 
-                if (!DomainAssetService.CanAddTaskToMethod(domain, node.Owner, task))
+                bool copyCompound = task is CompoundTask sharedCompound
+                                    && DomainAssetService.IsCompoundReferenced(domain, sharedCompound);
+                if (!copyCompound && !DomainAssetService.CanAddTaskToMethod(domain, node.Owner, task))
                 {
                     continue;
                 }
 
                 bool already = false;
-                if (method.tasks != null)
+                if (method.tasks != null && task is not CompoundTask)
                 {
                     for (int j = 0; j < method.tasks.Count; j++)
                     {
@@ -582,7 +584,18 @@ namespace UniHTN.Editor
             {
                 DomainAssetService.RecordComplete(node.Owner, "Add Task To Method");
                 method.tasks ??= new List<BaseTask>();
-                method.tasks.Add(candidates[pick - 1]);
+                BaseTask added = candidates[pick - 1];
+                if (added is CompoundTask shared
+                    && DomainAssetService.IsCompoundReferenced(domain, shared))
+                {
+                    CompoundTask copy = DomainAssetService.DuplicateCompound(domain, shared);
+                    if (copy != null)
+                    {
+                        added = copy;
+                    }
+                }
+
+                method.tasks.Add(added);
                 EditorUtility.SetDirty(node.Owner);
                 RequestGraphReload();
             }

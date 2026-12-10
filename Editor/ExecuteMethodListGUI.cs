@@ -290,6 +290,17 @@ namespace UniHTN.Editor
                     {
                         var owner = tasks.serializedObject.targetObject as CompoundTask;
                         Domain domain = FindDomainOf(owner);
+                        if (next is CompoundTask shared
+                            && shared != current
+                            && DomainAssetService.IsCompoundReferenced(domain, shared))
+                        {
+                            CompoundTask copy = DomainAssetService.DuplicateCompound(domain, shared);
+                            if (copy != null)
+                            {
+                                next = copy;
+                            }
+                        }
+
                         if (next == null
                             || (next is BaseTask task
                                 && DomainAssetService.CanAddTaskToMethod(domain, owner, task)))

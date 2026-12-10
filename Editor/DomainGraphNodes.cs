@@ -774,8 +774,8 @@ namespace UniHTN.Editor
             Task = task;
             ApplyNodeChrome();
             InsertTitleIcon(UniHtnAssetIcons.CompoundIcon);
-            // 顶栏与原始任务一致：左入 / 右出；方法出港放在下方
-            // Multi：同一任务实例可被多个 Method/前驱共享
+            // 顶栏与原始任务一致：左入 / 右出；方法出港放在下方。
+            // 复合任务不能共享。Multi 只让第二次连线先落下，随后会复制对象再各自绘制。
             CreateInputPort(Port.Capacity.Multi);
             HierarchyIn.portColor = HtnEdge.MethodToTask;
             CreateSequenceOutPort();

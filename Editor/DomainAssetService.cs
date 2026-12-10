@@ -182,6 +182,183 @@ namespace UniHTN.Editor
             return task;
         }
 
+        /// <summary>该复合任务是否已经出现在某个 Method 的子任务列表里。</summary>
+        public static bool IsCompoundReferenced(Domain domain, CompoundTask task)
+        {
+            if (domain == null || task == null)
+            {
+                return false;
+            }
+
+            return CountCompoundUses(domain, task) > 0;
+        }
+
+        /// <summary>
+        /// 复制复合任务。方法结构各有一份；其中的原子任务仍引用原对象，嵌套复合任务继续复制。
+        /// </summary>
+        public static CompoundTask DuplicateCompound(Domain domain, CompoundTask source)
+        {
+            if (domain == null || source == null)
+            {
+                return null;
+            }
+
+            CompoundTask copy = CreateCompoundTask(domain, source.name, saveAssets: false);
+            CopyCompoundBody(domain, source, copy, new HashSet<CompoundTask>());
+            return copy;
+        }
+
+        /// <summary>
+        /// 从 Root 往下走，复合任务只保留第一次出现的对象，之后的引用换成复制件。
+        /// </summary>
+        public static bool SeparateSharedCompounds(Domain domain)
+        {
+            if (domain?.root is not CompoundTask root)
+            {
+                return false;
+            }
+
+            var seen = new HashSet<CompoundTask>();
+            bool changed = false;
+            WalkUniqueCompounds(domain, root, seen, ref changed);
+            List<BaseTask> tasks = CollectTasks(domain);
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                if (tasks[i] is CompoundTask compound)
+                {
+                    WalkUniqueCompounds(domain, compound, seen, ref changed);
+                }
+            }
+
+            if (changed)
+            {
+                EditorUtility.SetDirty(domain);
+            }
+
+            return changed;
+        }
+
+        private static void WalkUniqueCompounds(
+            Domain domain,
+            CompoundTask compound,
+            HashSet<CompoundTask> seen,
+            ref bool changed)
+        {
+            if (compound == null || !seen.Add(compound) || compound.methods == null)
+            {
+                return;
+            }
+
+            for (int m = 0; m < compound.methods.Count; m++)
+            {
+                ExecuteMethod method = compound.methods[m];
+                if (method?.tasks == null)
+                {
+                    continue;
+                }
+
+                for (int t = 0; t < method.tasks.Count; t++)
+                {
+                    if (method.tasks[t] is not CompoundTask child)
+                    {
+                        continue;
+                    }
+
+                    if (seen.Contains(child))
+                    {
+                        RecordComplete(compound, "Copy Shared Compound");
+                        method.tasks[t] = DuplicateCompound(domain, child);
+                        EditorUtility.SetDirty(compound);
+                        changed = true;
+                        continue;
+                    }
+
+                    WalkUniqueCompounds(domain, child, seen, ref changed);
+                }
+            }
+        }
+
+        private static int CountCompoundUses(Domain domain, CompoundTask task)
+        {
+            int count = 0;
+            List<BaseTask> tasks = CollectTasks(domain);
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                if (tasks[i] is not CompoundTask compound || compound.methods == null)
+                {
+                    continue;
+                }
+
+                for (int m = 0; m < compound.methods.Count; m++)
+                {
+                    ExecuteMethod method = compound.methods[m];
+                    if (method?.tasks == null)
+                    {
+                        continue;
+                    }
+
+                    for (int t = 0; t < method.tasks.Count; t++)
+                    {
+                        if (ReferenceEquals(method.tasks[t], task))
+                        {
+                            count++;
+                        }
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        private static void CopyCompoundBody(
+            Domain domain,
+            CompoundTask source,
+            CompoundTask copy,
+            HashSet<CompoundTask> stack)
+        {
+            copy.methods = new List<ExecuteMethod>();
+            if (source?.methods == null || !stack.Add(source))
+            {
+                EditorUtility.SetDirty(copy);
+                return;
+            }
+
+            for (int m = 0; m < source.methods.Count; m++)
+            {
+                ExecuteMethod method = source.methods[m];
+                var clone = new ExecuteMethod
+                {
+                    name = method != null ? method.name : $"Method{m}",
+                    preconditions = method?.preconditions != null
+                        ? new List<ulong>(method.preconditions)
+                        : new List<ulong>(),
+                    tasks = new List<BaseTask>(),
+                };
+                if (method?.tasks != null)
+                {
+                    for (int t = 0; t < method.tasks.Count; t++)
+                    {
+                        BaseTask child = method.tasks[t];
+                        if (child is PrimitiveTask primitive)
+                        {
+                            clone.tasks.Add(primitive);
+                        }
+                        else if (child is CompoundTask nested && !stack.Contains(nested))
+                        {
+                            CompoundTask nestedCopy = CreateCompoundTask(domain, nested.name, saveAssets: false);
+                            CopyCompoundBody(domain, nested, nestedCopy, stack);
+                            clone.tasks.Add(nestedCopy);
+                        }
+                    }
+                }
+
+                copy.methods.Add(clone);
+            }
+
+            stack.Remove(source);
+            EditorUtility.SetDirty(copy);
+        }
+
         /// <summary>
         /// 若把 <paramref name="candidate"/> 加入 <paramref name="fromOwner"/> 的某个 Method，
         /// 是否会在分解图上形成环（Compound → … → 回到 fromOwner）。

@@ -201,8 +201,36 @@ namespace UniHTN.Editor
             public string File;
         }
 
+        public static bool TryValidate(out string report)
+        {
+            return TryCollect(out _, out report);
+        }
+
         public static bool TryApply(out string report)
         {
+            if (!TryCollect(out List<Pending> pending, out report))
+            {
+                return false;
+            }
+
+            WorldKeyEditor editor = WorldKeyEditor.Instance;
+            var errors = new List<string>();
+            if (!WriteMissing(editor, pending, errors))
+            {
+                editor.Load();
+                report = Join(errors);
+                return false;
+            }
+
+            editor.Save();
+            WorldKeyLookup.Invalidate();
+            report = $"已从 {HtnPaths.ListHtnDocuments().Length} 个 *.htn.json 写入 WorldKeys.json。";
+            return true;
+        }
+
+        private static bool TryCollect(out List<Pending> pending, out string report)
+        {
+            pending = new List<Pending>();
             var errors = new List<string>();
             string[] files = HtnPaths.ListHtnDocuments();
             if (files.Length == 0)
@@ -211,7 +239,6 @@ namespace UniHTN.Editor
                 return false;
             }
 
-            var pending = new List<Pending>();
             for (int i = 0; i < files.Length; i++)
             {
                 if (!HtnDocumentIO.TryLoad(files[i], out HtnDocument document, out string error))
@@ -229,23 +256,13 @@ namespace UniHTN.Editor
                 return false;
             }
 
-            WorldKeyEditor editor = WorldKeyEditor.Instance;
-            if (!CompatibleWithDatabase(editor, pending, errors))
+            if (!CompatibleWithDatabase(WorldKeyEditor.Instance, pending, errors))
             {
                 report = Join(errors);
                 return false;
             }
 
-            if (!WriteMissing(editor, pending, errors))
-            {
-                editor.Load();
-                report = Join(errors);
-                return false;
-            }
-
-            editor.Save();
-            WorldKeyLookup.Invalidate();
-            report = $"已从 {files.Length} 个 *.htn.json 写入 WorldKeys.json。确认后点 Export 生成 WorldKeys.g.cs。";
+            report = null;
             return true;
         }
 
@@ -565,6 +582,7 @@ namespace UniHTN.Editor
                 return false;
             }
 
+            DomainAssetService.SeparateSharedCompounds(domain);
             EditorUtility.SetDirty(domain);
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
@@ -888,6 +906,11 @@ namespace UniHTN.Editor
             }
 
             return errors.Count == 0;
+        }
+
+        internal static Type FindConcreteType(Type baseType, string name, List<string> errors)
+        {
+            return FindConcrete(baseType, name, errors);
         }
 
         private static Type FindConcrete(Type baseType, string name, List<string> errors)

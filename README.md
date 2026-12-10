@@ -6,6 +6,7 @@ Unity 分层任务网络（HTN）框架。用 **WorldKey / Domain / Primitive / 
 - **包名**：`org.avalon712.unihtn`
 - **仓库**：[https://github.com/Avalon712/UniHTN.git](https://github.com/Avalon712/UniHTN.git)
 - **数据根目录**（与 Assets 分离）：项目根下的 `HTN/`（框架相关数据唯一目录，不使用 EditorPrefs）
+- **Agent 说明**：与本文件同目录的 `SKILL.md`。写 `*.htn.json`、生成 WorldKey 和 Domain 时按那一份执行。
   - `HTN/WorldKeys.json` — 全局 WorldKey 定义
   - `HTN/EditorSettings.json` — 编辑器 UI / Domain 资产目录等工程设置
   - `HTN/DomainGraphLayouts.json` — Domain 图布局
@@ -161,7 +162,7 @@ Domain Editor / 运行时条件里显示名为 `Tag.Key`。
 1. 写出 `*.htn.json`。
 2. **World Keys Generator** 工具栏 **HTN Keys**：收集 `HTN/*.htn.json` 里的 WorldKey。与已有定义发生类型、备注或大小写冲突时，不改名、不写入，直接失败。人确认后点 **Export** 生成 `WorldKeys.g.cs`。
 3. 按 `name` 和 `summary` 编写 `PrimitiveTask`、`Sensor` 子类。类名与 json 一致，不再新造 WorldKey。**每个类必须单独放在与类名相同的 `.cs` 文件里**，见下面的脚本引用约束。
-4. **Domain Editor** 工具栏 **Import HTN**：按类名创建 Domain 资产，并写入条件、Effect、Method 顺序和 Sensor 关注的 key。**Export HTN** 把当前 Domain 写回 `*.htn.json`。
+4. **Domain Editor** 工具栏 **Import HTN**：按类名创建 Domain 资产，并写入条件、Effect、Method 顺序和 Sensor 关注的 key。同一个复合任务被多处引用时，每一处都会复制成独立对象，方法里的原子任务仍然共用原来的引用。**Export HTN** 把当前 Domain 写回 `*.htn.json`。Agent 不点菜单，调用方式写在同目录的 `SKILL.md`。
 
 **脚本引用约束**：Unity 只给每个 `.cs` 文件里的主类写入 `m_Script`。把多个 `PrimitiveTask` 或 `Sensor` 子类写进同一个文件时，只有第一个类能挂上脚本，其余子资产序列化成 `m_Script: {fileID: 0}`。Inspector 的 Script 字段会显示 `None (Mono Script)`，运行时也解析不到具体类型。文件名必须与类名一致，例如类 `GuardPatrol` 放在 `GuardPatrol.cs`。创建原子任务或 Sensor 时，如果实例没有脚本引用，会直接失败并销毁该实例，不会留下空引用资产。
 
@@ -171,6 +172,7 @@ Domain Editor / 运行时条件里显示名为 `Tag.Key`。
 Packages/org.avalon712.unihtn@x.y.z/
   package.json
   README.md                 ← 本文件
+  SKILL.md                  ← 给 Agent 的任务网络说明
   Runtime/                  ← Domain / Planner / WorldState / Task
   Editor/
     WorldKeysGeneratorWindow.cs
