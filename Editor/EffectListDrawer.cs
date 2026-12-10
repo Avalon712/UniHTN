@@ -363,13 +363,10 @@ namespace UniHTN.Editor
                 return;
             }
 
-            using (new EditorGUI.DisabledScope(true))
+            for (int i = 0; i < values.Count; i++)
             {
-                for (int i = 0; i < values.Count; i++)
-                {
-                    Rect rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
-                    DrawReadonlyEffectRow(rect, values[i]);
-                }
+                Rect rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+                DrawReadonlyEffectRow(rect, values[i]);
             }
 
             EditorGUILayout.EndVertical();
@@ -393,6 +390,7 @@ namespace UniHTN.Editor
             var keyRect = new Rect(rect.x, rect.y, keyW, rect.height);
             var typeRect = new Rect(keyRect.xMax + gap, rect.y, typeW, rect.height);
             var valueRect = new Rect(typeRect.xMax + gap, rect.y, valueW, rect.height);
+            IgnorePointer(rect);
             EditorGUI.DropdownButton(keyRect, new GUIContent(WorldKeyLookup.GetDisplayName(worldKey)), FocusType.Passive);
             EEffectType[] allowed = AllowedTypes(dataType);
             type = ClampType(type, dataType);
@@ -415,6 +413,15 @@ namespace UniHTN.Editor
             else
             {
                 DrawTypedValue(valueRect, dataType, raw);
+            }
+        }
+
+        private static void IgnorePointer(Rect rect)
+        {
+            Event current = Event.current;
+            if (current.type == EventType.MouseDown && rect.Contains(current.mousePosition))
+            {
+                current.Use();
             }
         }
     }

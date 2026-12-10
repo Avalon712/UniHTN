@@ -774,11 +774,14 @@ namespace UniHTN.Editor
             }
 
             EditorGUI.LabelField(label, item.key);
-            using (new EditorGUI.DisabledScope(true))
+            Event current = Event.current;
+            if (current.type == EventType.MouseDown && row.Contains(current.mousePosition))
             {
-                EditorGUI.EnumPopup(typeRect, dataType);
-                DrawWorldValue(field, dataType, item.raw);
+                current.Use();
             }
+
+            EditorGUI.EnumPopup(typeRect, dataType);
+            DrawWorldValue(field, dataType, item.raw);
         }
 
         private static void DrawWorldValue(Rect rect, EDataType type, int raw)

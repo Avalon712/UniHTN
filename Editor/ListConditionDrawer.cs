@@ -439,13 +439,10 @@ namespace UniHTN.Editor
                 return;
             }
 
-            using (new EditorGUI.DisabledScope(true))
+            for (int i = 0; i < values.Count; i++)
             {
-                for (int i = 0; i < values.Count; i++)
-                {
-                    Rect rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
-                    DrawReadonlyConditionRow(rect, values[i]);
-                }
+                Rect rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+                DrawReadonlyConditionRow(rect, values[i]);
             }
 
             EditorGUILayout.EndVertical();
@@ -465,10 +462,20 @@ namespace UniHTN.Editor
             var typeRect = new Rect(keyRect.xMax + gap, rect.y, typeW, rect.height);
             var opRect = new Rect(typeRect.xMax + gap, rect.y, opW, rect.height);
             var dataRect = new Rect(opRect.xMax + gap, rect.y, Mathf.Max(24f, dataW), rect.height);
+            IgnorePointer(rect);
             EditorGUI.DropdownButton(keyRect, new GUIContent(WorldKeyLookup.GetDisplayName(worldKey)), FocusType.Passive);
             EditorGUI.EnumPopup(typeRect, dataType);
             DrawOperatorPopup(opRect, dataType, condition.Operator);
             DrawTypedValue(dataRect, dataType, (int)condition.RawData);
+        }
+
+        private static void IgnorePointer(Rect rect)
+        {
+            Event current = Event.current;
+            if (current.type == EventType.MouseDown && rect.Contains(current.mousePosition))
+            {
+                current.Use();
+            }
         }
     }
 }
