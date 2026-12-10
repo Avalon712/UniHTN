@@ -103,6 +103,7 @@ namespace UniHTN.Editor
             LoadKeyColumnWidths();
             EnsureContents();
             _editor.Load();
+            _editor.RefreshReferenceCache();
             SyncSelectionAfterReload();
         }
 

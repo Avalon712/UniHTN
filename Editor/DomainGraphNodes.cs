@@ -901,6 +901,7 @@ namespace UniHTN.Editor
         public bool IsMethodUsage => UsageOwner != null && UsageSlot >= 0;
 
         private readonly IMGUIContainer _body;
+        private SerializedObject _serializedTask;
 
         public PrimitiveTaskNode(PrimitiveTask task) : this(task, AssetNodeId(task), null, -1, -1)
         {
@@ -945,7 +946,7 @@ namespace UniHTN.Editor
             {
                 style =
                 {
-                    minWidth = 200,
+                    minWidth = 300,
                     marginLeft = 4,
                     marginRight = 4,
                     marginBottom = 4
@@ -972,40 +973,21 @@ namespace UniHTN.Editor
                 return;
             }
 
-            EditorGUILayout.LabelField("Preconditions", EditorStyles.miniBoldLabel);
-            if (Task.preconditions == null || Task.preconditions.Count == 0)
+            _serializedTask ??= new SerializedObject(Task);
+            _serializedTask.Update();
+            SerializedProperty preconditions = _serializedTask.FindProperty("preconditions");
+            if (preconditions != null)
             {
-                EditorGUILayout.LabelField("(none)", EditorStyles.miniLabel);
-            }
-            else
-            {
-                for (int i = 0; i < Task.preconditions.Count; i++)
-                {
-                    Condition c = Task.preconditions[i];
-                    string key = WorldKeyLookup.GetDisplayName(c.WorldKey);
-                    EditorGUILayout.LabelField(
-                        $"{key} {Condition.OperatorSymbol(c.Operator)} {c.FormatData()}",
-                        EditorStyles.miniLabel);
-                }
+                ListConditionDrawer.DrawLayout(preconditions);
             }
 
-            EditorGUILayout.Space(2);
-            EditorGUILayout.LabelField("Effects", EditorStyles.miniBoldLabel);
-            if (Task.effects == null || Task.effects.Count == 0)
+            SerializedProperty effects = _serializedTask.FindProperty("effects");
+            if (effects != null)
             {
-                EditorGUILayout.LabelField("(none)", EditorStyles.miniLabel);
+                EffectListDrawer.DrawLayout(effects);
             }
-            else
-            {
-                for (int i = 0; i < Task.effects.Count; i++)
-                {
-                    string brief = EffectListDrawer.FormatBrief(Task.effects[i]);
-                    if (!string.IsNullOrEmpty(brief))
-                    {
-                        EditorGUILayout.LabelField(brief, EditorStyles.miniLabel);
-                    }
-                }
-            }
+
+            _serializedTask.ApplyModifiedProperties();
         }
     }
 
