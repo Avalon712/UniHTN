@@ -25,13 +25,14 @@ namespace UniHTN.Editor
         public static void Open()
         {
             var window = GetWindow<StatsWindow>();
-            window.titleContent = new GUIContent("HTN Stats", UniHtnAssetIcons.DomainIcon);
+            window.titleContent = new GUIContent("HTN Stats", UniHtnAssetIcons.StatsIcon);
             window.minSize = new Vector2(860f, 420f);
             window.Show();
         }
 
         private void OnEnable()
         {
+            titleContent = new GUIContent("HTN Stats", UniHtnAssetIcons.StatsIcon);
             RefreshRows(true);
         }
 
@@ -78,6 +79,7 @@ namespace UniHTN.Editor
             }
 
             EditorGUILayout.EndScrollView();
+            EditorGUILayout.LabelField("M  modified    D  deleted    O  outdated", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndVertical();
         }
 
@@ -107,7 +109,9 @@ namespace UniHTN.Editor
 
             string badge = row.State == PlanStatsDomainState.Deleted
                 ? "D"
-                : row.State == PlanStatsDomainState.Modified ? "M" : string.Empty;
+                : row.State == PlanStatsDomainState.Modified
+                    ? "M"
+                    : row.State == PlanStatsDomainState.Obsolete ? "O" : string.Empty;
             string label = string.IsNullOrEmpty(badge) ? row.Name : badge + "  " + row.Name;
             var content = new Rect(iconRect.xMax + 4f, rect.y, Mathf.Max(0f, rect.xMax - iconRect.xMax - 8f), rect.height);
             Color previous = GUI.color;
@@ -118,6 +122,10 @@ namespace UniHTN.Editor
             else if (row.State == PlanStatsDomainState.Modified)
             {
                 GUI.color = new Color(0.95f, 0.78f, 0.28f, 1f);
+            }
+            else if (row.State == PlanStatsDomainState.Obsolete)
+            {
+                GUI.color = new Color(0.62f, 0.62f, 0.66f, 1f);
             }
 
             GUI.Label(content, label);
@@ -138,40 +146,35 @@ namespace UniHTN.Editor
             EditorGUILayout.BeginVertical(GUILayout.Width(_midWidth), GUILayout.ExpandHeight(true));
             PlanStatsDocument document = SelectedDocument();
             int count = document?.plans != null ? document.plans.Count : 0;
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField($"Plans ({count})", EditorStyles.boldLabel);
             if (document?.plans != null)
             {
                 PlanStatsRecorder.DrawSummary(document.plans);
             }
-
-            _midScroll = EditorGUILayout.BeginScrollView(_midScroll);
-            if (document == null)
+            else if (SelectedRow()?.State == PlanStatsDomainState.Obsolete)
             {
-                EditorGUILayout.HelpBox("Select a dump on the left.", MessageType.Info);
-            }
-            else if (count == 0)
-            {
-                EditorGUILayout.LabelField("(empty)", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField("This dump is outdated.", EditorStyles.miniLabel);
             }
             else
             {
+                EditorGUILayout.LabelField("Select a dump on the left.", EditorStyles.miniLabel);
+            }
+
+            EditorGUILayout.EndVertical();
+            _midScroll = EditorGUILayout.BeginScrollView(_midScroll, EditorStyles.helpBox);
+            if (document != null && count == 0)
+            {
+                EditorGUILayout.LabelField("(empty)", EditorStyles.miniLabel);
+            }
+            else if (document != null)
+            {
+                int stripe = 0;
                 for (int i = count - 1; i >= 0; i--)
                 {
-                    PlanStatsPlanEntry entry = document.plans[i];
                     Rect row = GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true));
-                    if (Event.current.type == EventType.Repaint && i == _planIndex)
-                    {
-                        EditorGUI.DrawRect(row, new Color(0.17f, 0.36f, 0.53f, 1f));
-                    }
-
-                    Color previous = GUI.color;
-                    if (PlanStatsRecorder.IsFailed(entry))
-                    {
-                        GUI.color = new Color(1f, 0.55f, 0.5f, 1f);
-                    }
-
-                    GUI.Label(new Rect(row.x + 4f, row.y, row.width - 8f, row.height), PlanStatsRecorder.RowLabel(entry));
-                    GUI.color = previous;
+                    PlanStatsRecorder.PaintPlanRow(row, document.plans[i], stripe, i == _planIndex);
+                    stripe++;
                     if (Event.current.type == EventType.MouseDown
                         && Event.current.button == 0
                         && row.Contains(Event.current.mousePosition))
@@ -184,6 +187,7 @@ namespace UniHTN.Editor
             }
 
             EditorGUILayout.EndScrollView();
+            EditorGUILayout.LabelField(PlanStatsRecorder.SymbolTips, EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndVertical();
         }
 
@@ -195,7 +199,10 @@ namespace UniHTN.Editor
             PlanStatsDocument document = row?.Document;
             if (document == null)
             {
-                EditorGUILayout.HelpBox("Select a plan.", MessageType.Info);
+                string message = row != null && row.State == PlanStatsDomainState.Obsolete
+                    ? "This dump is outdated and could not be parsed."
+                    : "Select a plan.";
+                EditorGUILayout.HelpBox(message, MessageType.Info);
                 EditorGUILayout.EndScrollView();
                 EditorGUILayout.EndVertical();
                 return;
@@ -323,16 +330,28 @@ namespace UniHTN.Editor
                     _rows.Add(row);
                 }
 
-                if (!force && row.Ticks == ticks && row.Document != null)
+                if (!force && row.Ticks == ticks && (row.Document != null || row.State == PlanStatsDomainState.Obsolete))
                 {
-                    row.State = PlanStatsRecorder.Evaluate(row.Document, out row.Domain);
+                    if (row.Document != null)
+                    {
+                        row.State = PlanStatsRecorder.Evaluate(row.Document, out row.Domain);
+                    }
+
                     continue;
                 }
 
                 row.Ticks = ticks;
                 row.Name = Path.GetFileNameWithoutExtension(path);
                 row.Document = PlanStatsRecorder.Load(path);
-                row.State = PlanStatsRecorder.Evaluate(row.Document, out row.Domain);
+                if (row.Document == null)
+                {
+                    row.Domain = null;
+                    row.State = PlanStatsDomainState.Obsolete;
+                }
+                else
+                {
+                    row.State = PlanStatsRecorder.Evaluate(row.Document, out row.Domain);
+                }
             }
 
             _rows.Sort((left, right) => string.Compare(right.Name, left.Name, StringComparison.OrdinalIgnoreCase));

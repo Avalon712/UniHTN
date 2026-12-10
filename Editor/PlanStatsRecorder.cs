@@ -13,6 +13,7 @@ namespace UniHTN.Editor
         Unchanged,
         Modified,
         Deleted,
+        Obsolete,
     }
 
     [Serializable]
@@ -39,6 +40,8 @@ namespace UniHTN.Editor
         public string name;
         public List<string> preconditions = new List<string>();
         public List<string> effects = new List<string>();
+        public List<string> conditionPacks = new List<string>();
+        public List<string> effectPacks = new List<string>();
     }
 
     [Serializable]
@@ -179,31 +182,78 @@ namespace UniHTN.Editor
             return entry.outcome == 1 ? "Succeeded" : "Running";
         }
 
+        public const string SymbolTips =
+            "[√] succeeded    [×] failed    [P] precondition not satisfied    [F] task returned failure    [~] running";
+
         public static string RowLabel(PlanStatsPlanEntry entry)
         {
             if (entry == null)
             {
-                return "Failed";
+                return "[×]";
             }
 
-            string label = $"{ResultLabel(entry)}  {entry.elapsedMs} ms";
+            string time = CompactElapsed(entry.elapsedMs);
             if (IsFailed(entry))
             {
-                if (!string.IsNullOrEmpty(entry.failedTask))
-                {
-                    label += "  " + entry.failedTask;
-                }
-
-                if (!string.IsNullOrEmpty(entry.failureReason))
-                {
-                    label += "  " + entry.failureReason;
-                }
-
-                return label;
+                string code = FailureCode(entry.failureReason);
+                string task = string.IsNullOrEmpty(entry.failedTask) ? "Planning failed" : entry.failedTask;
+                return string.IsNullOrEmpty(code)
+                    ? $"[×] {task} {time}"
+                    : $"[×] {code} {task} {time}";
             }
 
+            string mark = entry.outcome == 1 ? "[√]" : "[~]";
             string first = entry.tasks != null && entry.tasks.Count > 0 ? entry.tasks[0].name : "(empty)";
-            return label + "  " + first;
+            return $"{mark} {first} {time}";
+        }
+
+        public static void PaintPlanRow(Rect row, PlanStatsPlanEntry entry, int stripe, bool selected)
+        {
+            if (Event.current.type == EventType.Repaint)
+            {
+                if (selected)
+                {
+                    EditorGUI.DrawRect(row, new Color(0.17f, 0.36f, 0.53f, 1f));
+                }
+                else if ((stripe & 1) == 1)
+                {
+                    EditorGUI.DrawRect(row, EditorGUIUtility.isProSkin
+                        ? new Color(1f, 1f, 1f, 0.045f)
+                        : new Color(0f, 0f, 0f, 0.045f));
+                }
+            }
+
+            GUI.Label(new Rect(row.x + 4f, row.y, Mathf.Max(0f, row.width - 8f), row.height), RowLabel(entry));
+        }
+
+        private static string FailureCode(string reason)
+        {
+            if (reason == "Precondition not satisfied")
+            {
+                return "[P]";
+            }
+
+            if (reason == "Task returned failure")
+            {
+                return "[F]";
+            }
+
+            return string.Empty;
+        }
+
+        private static string CompactElapsed(string elapsedMs)
+        {
+            if (double.TryParse(elapsedMs, NumberStyles.Float, CultureInfo.InvariantCulture, out double ms))
+            {
+                if (ms >= 1000d)
+                {
+                    return FormatDuration(ms);
+                }
+
+                return (elapsedMs ?? "0") + "ms";
+            }
+
+            return (elapsedMs ?? "0") + "ms";
         }
 
         public static void DrawSummary(IReadOnlyList<PlanStatsPlanEntry> plans)
@@ -350,7 +400,14 @@ namespace UniHTN.Editor
                 return null;
             }
 
-            return JsonUtility.FromJson<PlanStatsDocument>(File.ReadAllText(path));
+            try
+            {
+                return JsonUtility.FromJson<PlanStatsDocument>(File.ReadAllText(path));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         public static PlanStatsDomainState Evaluate(PlanStatsDocument document, out Domain domain)
@@ -478,10 +535,8 @@ namespace UniHTN.Editor
                 {
                     for (int p = 0; p < task.preconditions.Count; p++)
                     {
-                        Condition condition = task.preconditions[p];
-                        string key = WorldKeyLookup.GetDisplayName(condition.WorldKey);
-                        recorded.preconditions.Add(
-                            $"{key} {Condition.OperatorSymbol(condition.Operator)} {condition.FormatData()}");
+                        ulong packed = task.preconditions[p];
+                        recorded.conditionPacks.Add(packed.ToString(CultureInfo.InvariantCulture));
                     }
                 }
 
@@ -489,11 +544,7 @@ namespace UniHTN.Editor
                 {
                     for (int e = 0; e < task.effects.Count; e++)
                     {
-                        string brief = EffectListDrawer.FormatBrief(task.effects[e]);
-                        if (!string.IsNullOrEmpty(brief))
-                        {
-                            recorded.effects.Add(brief);
-                        }
+                        recorded.effectPacks.Add(task.effects[e].ToString(CultureInfo.InvariantCulture));
                     }
                 }
 
@@ -615,6 +666,7 @@ namespace UniHTN.Editor
                 return;
             }
 
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("Result", ResultLabel(entry), EditorStyles.boldLabel);
             if (IsFailed(entry))
             {
@@ -629,9 +681,17 @@ namespace UniHTN.Editor
                 }
             }
 
-            EditorGUILayout.LabelField("Elapsed", $"{entry.elapsedMs} ms");
+            EditorGUILayout.LabelField("Elapsed", CompactElapsed(entry.elapsedMs));
+            EditorGUILayout.EndVertical();
+            EditorGUILayout.Space(4f);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             DrawWorld(entry.world);
+            EditorGUILayout.EndVertical();
+            EditorGUILayout.Space(4f);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             DrawChain(entry.chain);
+            EditorGUILayout.EndVertical();
+            EditorGUILayout.Space(4f);
             DrawTasks(entry.tasks);
         }
 
@@ -689,12 +749,54 @@ namespace UniHTN.Editor
                 PlanStatsTaskEntry task = tasks[i];
                 EditorGUILayout.BeginVertical(EditorStyles.helpBox);
                 EditorGUILayout.LabelField($"{i}  {task.name}", EditorStyles.boldLabel);
-                EditorGUILayout.LabelField("Preconditions", EditorStyles.miniBoldLabel);
-                DrawLines(task.preconditions);
-                EditorGUILayout.LabelField("Effects", EditorStyles.miniBoldLabel);
-                DrawLines(task.effects);
+                if (task.conditionPacks != null && task.conditionPacks.Count > 0)
+                {
+                    ListConditionDrawer.DrawReadonlyLayout(ParsePacks(task.conditionPacks));
+                }
+                else if (task.preconditions != null && task.preconditions.Count > 0)
+                {
+                    EditorGUILayout.LabelField("Preconditions", EditorStyles.miniBoldLabel);
+                    DrawLines(task.preconditions);
+                }
+                else
+                {
+                    ListConditionDrawer.DrawReadonlyLayout(null);
+                }
+
+                if (task.effectPacks != null && task.effectPacks.Count > 0)
+                {
+                    EffectListDrawer.DrawReadonlyLayout(ParsePacks(task.effectPacks));
+                }
+                else if (task.effects != null && task.effects.Count > 0)
+                {
+                    EditorGUILayout.LabelField("Effects", EditorStyles.miniBoldLabel);
+                    DrawLines(task.effects);
+                }
+                else
+                {
+                    EffectListDrawer.DrawReadonlyLayout(null);
+                }
                 EditorGUILayout.EndVertical();
             }
+        }
+
+        private static List<ulong> ParsePacks(List<string> packs)
+        {
+            var values = new List<ulong>();
+            if (packs == null)
+            {
+                return values;
+            }
+
+            for (int i = 0; i < packs.Count; i++)
+            {
+                if (ulong.TryParse(packs[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong packed))
+                {
+                    values.Add(packed);
+                }
+            }
+
+            return values;
         }
 
         private static void DrawLines(List<string> lines)

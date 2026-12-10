@@ -351,6 +351,72 @@ namespace UniHTN.Editor
                     return EditorGUI.IntField(rect, raw);
             }
         }
+
+        public static void DrawReadonlyLayout(IReadOnlyList<ulong> values)
+        {
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField("Effects", EditorStyles.boldLabel);
+            if (values == null || values.Count == 0)
+            {
+                EditorGUILayout.LabelField("(none)", EditorStyles.miniLabel);
+                EditorGUILayout.EndVertical();
+                return;
+            }
+
+            using (new EditorGUI.DisabledScope(true))
+            {
+                for (int i = 0; i < values.Count; i++)
+                {
+                    Rect rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+                    DrawReadonlyEffectRow(rect, values[i]);
+                }
+            }
+
+            EditorGUILayout.EndVertical();
+        }
+
+        private static void DrawReadonlyEffectRow(Rect rect, ulong packedValue)
+        {
+            Effect packed = packedValue;
+            uint worldKey = packed.WorldKey & 0xFFFFFFu;
+            EEffectType type = packed.Type;
+            int raw = packed.Raw;
+            if (!WorldKeyLookup.TryResolve(worldKey, out _, out EDataType dataType))
+            {
+                dataType = EDataType.Int;
+            }
+
+            const float typeW = 78f;
+            const float gap = 2f;
+            float valueW = Mathf.Max(48f, rect.width * 0.22f);
+            float keyW = Mathf.Max(70f, rect.width - typeW - valueW - gap * 2f);
+            var keyRect = new Rect(rect.x, rect.y, keyW, rect.height);
+            var typeRect = new Rect(keyRect.xMax + gap, rect.y, typeW, rect.height);
+            var valueRect = new Rect(typeRect.xMax + gap, rect.y, valueW, rect.height);
+            EditorGUI.DropdownButton(keyRect, new GUIContent(WorldKeyLookup.GetDisplayName(worldKey)), FocusType.Passive);
+            EEffectType[] allowed = AllowedTypes(dataType);
+            type = ClampType(type, dataType);
+            var labels = new string[allowed.Length];
+            int selected = 0;
+            for (int i = 0; i < allowed.Length; i++)
+            {
+                labels[i] = allowed[i].ToString();
+                if (allowed[i] == type)
+                {
+                    selected = i;
+                }
+            }
+
+            EditorGUI.Popup(typeRect, selected, labels);
+            if (type == EEffectType.Invert || type == EEffectType.Unsatisfy)
+            {
+                EditorGUI.LabelField(valueRect, "-");
+            }
+            else
+            {
+                DrawTypedValue(valueRect, dataType, raw);
+            }
+        }
     }
 
     [CustomPropertyDrawer(typeof(ListEffectAttribute))]

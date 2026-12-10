@@ -21,6 +21,7 @@ namespace UniHTN.Editor
         private static Texture2D _primitive;
         private static Texture2D _method;
         private static Texture2D _sensor;
+        private static Texture2D _stats;
 
         static UniHtnAssetIcons()
         {
@@ -33,6 +34,7 @@ namespace UniHTN.Editor
         public static Texture2D PrimitiveIcon => Load(ref _primitive, "PrimitiveTask.png");
         public static Texture2D MethodIcon => Load(ref _method, "Method.png");
         public static Texture2D SensorIcon => Load(ref _sensor, "Sensor.png");
+        public static Texture2D StatsIcon => Load(ref _stats, "Stats.png");
 
         public static void ApplyIcon(Object asset)
         {

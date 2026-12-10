@@ -28,7 +28,11 @@ namespace UniHTN.Editor
         private PlanAgent _selected;
         private Vector2 _leftScroll;
         private Vector2 _rightScroll;
+        private Vector2 _statsScroll;
+        private Vector2 _detailScroll;
         private float _leftWidth = 220f;
+        private float _statsListWidth = 280f;
+        private bool _draggingStatsSplit;
         private bool _draggingSplit;
         private string _agentSearch = string.Empty;
         private string _worldSearch = string.Empty;
@@ -613,6 +617,15 @@ namespace UniHTN.Editor
             }
 
             bool readOnly = IsDead(_selected);
+            if (rightTab == 4)
+            {
+                DrawAgentHeader(_selected, readOnly);
+                EditorGUILayout.Space(4f);
+                DrawStats(_selected);
+                EditorGUILayout.EndVertical();
+                return;
+            }
+
             _rightScroll = EditorGUILayout.BeginScrollView(_rightScroll);
             DrawAgentHeader(_selected, readOnly);
             EditorGUILayout.Space(6);
@@ -626,9 +639,6 @@ namespace UniHTN.Editor
                     break;
                 case 3:
                     DrawPlan(_selected);
-                    break;
-                case 4:
-                    DrawStats(_selected);
                     break;
                 default:
                     DrawWorldState(_selected, !readOnly);
@@ -997,7 +1007,6 @@ namespace UniHTN.Editor
                 _statsIndex = plans.Count - 1;
             }
 
-            BeginSection($"Stats ({plans.Count}/{PlanStatsRecorder.Capacity})");
             EditorGUILayout.BeginHorizontal();
             _dumpName = EditorGUILayout.TextField(_dumpName);
             if (GUILayout.Button("Dump", GUILayout.Width(70f)))
@@ -1007,50 +1016,75 @@ namespace UniHTN.Editor
             }
 
             EditorGUILayout.EndHorizontal();
+            EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
+            EditorGUILayout.BeginVertical(GUILayout.Width(_statsListWidth), GUILayout.ExpandHeight(true));
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField($"Statistics ({plans.Count}/{PlanStatsRecorder.Capacity})", EditorStyles.boldLabel);
             PlanStatsRecorder.DrawSummary(plans);
-
+            EditorGUILayout.EndVertical();
+            _statsScroll = EditorGUILayout.BeginScrollView(_statsScroll, EditorStyles.helpBox);
             if (plans.Count == 0)
             {
                 EditorGUILayout.LabelField("No plans recorded yet.", EditorStyles.miniLabel);
-                EndSection();
-                return;
             }
-
-            for (int i = plans.Count - 1; i >= 0; i--)
+            else
             {
-                PlanStatsPlanEntry entry = plans[i];
-                Rect row = GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true));
-                if (Event.current.type == EventType.Repaint && i == _statsIndex)
+                int stripe = 0;
+                for (int i = plans.Count - 1; i >= 0; i--)
                 {
-                    EditorGUI.DrawRect(row, new Color(0.17f, 0.36f, 0.53f, 1f));
-                }
-
-                var content = new Rect(row.x + 4f, row.y, row.width - 8f, row.height);
-                Color previous = GUI.color;
-                if (PlanStatsRecorder.IsFailed(entry))
-                {
-                    GUI.color = new Color(1f, 0.55f, 0.5f, 1f);
-                }
-
-                GUI.Label(content, PlanStatsRecorder.RowLabel(entry));
-                GUI.color = previous;
-                if (Event.current.type == EventType.MouseDown
-                    && Event.current.button == 0
-                    && row.Contains(Event.current.mousePosition))
-                {
-                    _statsIndex = i;
-                    Event.current.Use();
-                    Repaint();
+                    Rect row = GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true));
+                    PlanStatsRecorder.PaintPlanRow(row, plans[i], stripe, i == _statsIndex);
+                    stripe++;
+                    if (Event.current.type == EventType.MouseDown
+                        && Event.current.button == 0
+                        && row.Contains(Event.current.mousePosition))
+                    {
+                        _statsIndex = i;
+                        Event.current.Use();
+                        Repaint();
+                    }
                 }
             }
 
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.LabelField(PlanStatsRecorder.SymbolTips, EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.EndVertical();
+            Rect split = GUILayoutUtility.GetRect(6f, 1f, GUILayout.ExpandHeight(true), GUILayout.Width(6f));
+            EditorGUIUtility.AddCursorRect(split, MouseCursor.ResizeHorizontal);
+            if (Event.current.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(new Rect(split.center.x, split.y, 1f, split.height), new Color(1f, 1f, 1f, 0.16f));
+            }
+
+            if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && split.Contains(Event.current.mousePosition))
+            {
+                _draggingStatsSplit = true;
+                Event.current.Use();
+            }
+
+            _detailScroll = EditorGUILayout.BeginScrollView(_detailScroll);
             if (_statsIndex >= 0 && _statsIndex < plans.Count)
             {
-                EditorGUILayout.Space(4f);
                 PlanStatsRecorder.DrawDetail(plans[_statsIndex]);
             }
+            else
+            {
+                EditorGUILayout.HelpBox("Select a plan on the left.", MessageType.Info);
+            }
 
-            EndSection();
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.EndHorizontal();
+            if (_draggingStatsSplit && Event.current.type == EventType.MouseDrag)
+            {
+                _statsListWidth = Mathf.Clamp(_statsListWidth + Event.current.delta.x, 180f, position.width - _leftWidth - 280f);
+                Event.current.Use();
+                Repaint();
+            }
+            else if (_draggingStatsSplit && Event.current.type == EventType.MouseUp)
+            {
+                _draggingStatsSplit = false;
+                Event.current.Use();
+            }
         }
 
         private void DrawPlan(PlanAgent agent)

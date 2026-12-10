@@ -427,5 +427,48 @@ namespace UniHTN.Editor
         {
             return type == EDataType.Bool ? 1 : 0;
         }
+
+        public static void DrawReadonlyLayout(IReadOnlyList<ulong> values)
+        {
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField("Preconditions", EditorStyles.boldLabel);
+            if (values == null || values.Count == 0)
+            {
+                EditorGUILayout.LabelField("(none)", EditorStyles.miniLabel);
+                EditorGUILayout.EndVertical();
+                return;
+            }
+
+            using (new EditorGUI.DisabledScope(true))
+            {
+                for (int i = 0; i < values.Count; i++)
+                {
+                    Rect rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+                    DrawReadonlyConditionRow(rect, values[i]);
+                }
+            }
+
+            EditorGUILayout.EndVertical();
+        }
+
+        private static void DrawReadonlyConditionRow(Rect rect, ulong packed)
+        {
+            Condition condition = packed;
+            uint worldKey = condition.WorldKey & 0xFFFFFFu;
+            WorldKeyLookup.TryResolve(worldKey, out _, out EDataType dataType);
+            const float typeW = 58f;
+            const float opW = 44f;
+            const float gap = 2f;
+            float keyW = Mathf.Max(60f, rect.width - typeW - opW - rect.width * 0.28f - gap * 3f);
+            float dataW = rect.width - keyW - typeW - opW - gap * 3f;
+            var keyRect = new Rect(rect.x, rect.y, keyW, rect.height);
+            var typeRect = new Rect(keyRect.xMax + gap, rect.y, typeW, rect.height);
+            var opRect = new Rect(typeRect.xMax + gap, rect.y, opW, rect.height);
+            var dataRect = new Rect(opRect.xMax + gap, rect.y, Mathf.Max(24f, dataW), rect.height);
+            EditorGUI.DropdownButton(keyRect, new GUIContent(WorldKeyLookup.GetDisplayName(worldKey)), FocusType.Passive);
+            EditorGUI.EnumPopup(typeRect, dataType);
+            DrawOperatorPopup(opRect, dataType, condition.Operator);
+            DrawTypedValue(dataRect, dataType, (int)condition.RawData);
+        }
     }
 }
