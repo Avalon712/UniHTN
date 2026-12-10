@@ -39,6 +39,9 @@ namespace UniHTN.Editor
             public bool worldKeysAutoSave = true;
             public string worldKeysColumnWidthsV5 = string.Empty;
 
+            /// <summary>尚无 EditorSettings.json 时为 true，教程窗口打开后清掉。</summary>
+            public bool readmePending;
+
             public TagUiEntry[] worldKeyTagUi = Array.Empty<TagUiEntry>();
         }
 
@@ -86,7 +89,7 @@ namespace UniHTN.Editor
             }
             else
             {
-                _data = new Data();
+                _data = new Data { readmePending = true };
                 TryMigrateFromEditorPrefs(_data);
                 Save();
             }
