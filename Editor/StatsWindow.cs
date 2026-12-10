@@ -469,16 +469,7 @@ namespace UniHTN.Editor
                     return;
                 }
 
-                RefreshRows(true);
-                for (int i = 0; i < _rows.Count; i++)
-                {
-                    if (string.Equals(_rows[i].Path, path, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _rowIndex = i;
-                        break;
-                    }
-                }
-
+                RefreshRows(true, path);
                 Repaint();
             };
         }
@@ -543,9 +534,12 @@ namespace UniHTN.Editor
             };
         }
 
-        private void RefreshRows(bool force)
+        private void RefreshRows(bool force, string selectPath = null)
         {
-            string selectedPath = _rowIndex >= 0 && _rowIndex < _rows.Count ? _rows[_rowIndex].Path : null;
+            if (string.IsNullOrEmpty(selectPath) && _rowIndex >= 0 && _rowIndex < _rows.Count)
+            {
+                selectPath = _rows[_rowIndex].Path;
+            }
             string[] files = PlanStatsRecorder.ListFiles();
             var alive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < files.Length; i++)
@@ -598,11 +592,11 @@ namespace UniHTN.Editor
 
             _rows.Sort((left, right) => string.Compare(right.Name, left.Name, StringComparison.OrdinalIgnoreCase));
             _rowIndex = -1;
-            if (!string.IsNullOrEmpty(selectedPath))
+            if (!string.IsNullOrEmpty(selectPath))
             {
                 for (int i = 0; i < _rows.Count; i++)
                 {
-                    if (string.Equals(_rows[i].Path, selectedPath, StringComparison.OrdinalIgnoreCase))
+                    if (SamePath(_rows[i].Path, selectPath))
                     {
                         _rowIndex = i;
                         break;
@@ -620,13 +614,35 @@ namespace UniHTN.Editor
         {
             for (int i = 0; i < _rows.Count; i++)
             {
-                if (string.Equals(_rows[i].Path, path, StringComparison.OrdinalIgnoreCase))
+                if (SamePath(_rows[i].Path, path))
                 {
                     return _rows[i];
                 }
             }
 
             return null;
+        }
+
+        private static bool SamePath(string left, string right)
+        {
+            if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right))
+            {
+                return false;
+            }
+
+            return string.Equals(NormalizePath(left), NormalizePath(right), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string NormalizePath(string path)
+        {
+            try
+            {
+                return Path.GetFullPath(path).Replace('\\', '/');
+            }
+            catch (Exception)
+            {
+                return path.Replace('\\', '/');
+            }
         }
 
         private sealed class Row
