@@ -42,6 +42,21 @@ namespace UniHTN.Editor
         public static string DomainGraphLayoutsJson =>
             Path.Combine(Folder, "DomainGraphLayouts.json").Replace('\\', '/');
 
+        /// <summary>规划快照导出目录，例如 <c>D:/Proj/HTN/Stats</c>。</summary>
+        public static string StatsFolder
+        {
+            get
+            {
+                string folder = Path.Combine(Folder, "Stats").Replace('\\', '/');
+                if (!Directory.Exists(folder))
+                {
+                    Directory.CreateDirectory(folder);
+                }
+
+                return folder;
+            }
+        }
+
         /// <summary>项目 HTN 目录下的 <c>*.htn.json</c>，不含子目录。</summary>
         public static string[] ListHtnDocuments()
         {

@@ -1,0 +1,381 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+namespace UniHTN.Editor
+{
+    /// <summary>
+    /// 浏览 HTN/Stats 里导出的规划快照。
+    /// </summary>
+    public sealed class StatsWindow : EditorWindow
+    {
+        private readonly List<Row> _rows = new List<Row>();
+        private Vector2 _leftScroll;
+        private Vector2 _midScroll;
+        private Vector2 _rightScroll;
+        private float _leftWidth = 240f;
+        private float _midWidth = 280f;
+        private int _drag;
+        private int _rowIndex = -1;
+        private int _planIndex = -1;
+
+        [MenuItem("UniHTN/Stats")]
+        public static void Open()
+        {
+            var window = GetWindow<StatsWindow>();
+            window.titleContent = new GUIContent("HTN Stats", UniHtnAssetIcons.DomainIcon);
+            window.minSize = new Vector2(860f, 420f);
+            window.Show();
+        }
+
+        private void OnEnable()
+        {
+            RefreshRows(true);
+        }
+
+        private void OnFocus()
+        {
+            RefreshRows(false);
+        }
+
+        private void OnGUI()
+        {
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            if (GUILayout.Button("Refresh", EditorStyles.toolbarButton, GUILayout.Width(70f)))
+            {
+                RefreshRows(true);
+            }
+
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.LabelField(HtnPaths.ToDisplayPath(HtnPaths.StatsFolder), EditorStyles.miniLabel);
+            EditorGUILayout.EndHorizontal();
+
+            Rect body = EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
+            DrawFiles();
+            DrawSplitter(1, body);
+            DrawPlans();
+            DrawSplitter(2, body);
+            DrawDetail();
+            EditorGUILayout.EndHorizontal();
+            HandleDrag(body);
+        }
+
+        private void DrawFiles()
+        {
+            EditorGUILayout.BeginVertical(GUILayout.Width(_leftWidth), GUILayout.ExpandHeight(true));
+            EditorGUILayout.LabelField($"Dumps ({_rows.Count})", EditorStyles.boldLabel);
+            _leftScroll = EditorGUILayout.BeginScrollView(_leftScroll);
+            if (_rows.Count == 0)
+            {
+                EditorGUILayout.HelpBox("No dumped stats in HTN/Stats.", MessageType.Info);
+            }
+
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                DrawFileRow(_rows[i], i);
+            }
+
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.EndVertical();
+        }
+
+        private void DrawFileRow(Row row, int index)
+        {
+            bool selected = index == _rowIndex;
+            Rect rect = GUILayoutUtility.GetRect(1f, 22f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
+            {
+                if (selected)
+                {
+                    EditorGUI.DrawRect(rect, new Color(0.17f, 0.36f, 0.53f, 1f));
+                }
+                else if ((index & 1) == 1)
+                {
+                    EditorGUI.DrawRect(rect, new Color(1f, 1f, 1f, 0.04f));
+                }
+            }
+
+            const float iconSize = 16f;
+            var iconRect = new Rect(rect.x + 4f, rect.y + (rect.height - iconSize) * 0.5f, iconSize, iconSize);
+            Texture icon = PlanStatsRecorder.DomainIcon(row.Domain);
+            if (icon != null)
+            {
+                GUI.DrawTexture(iconRect, icon, ScaleMode.ScaleToFit);
+            }
+
+            string badge = row.State == PlanStatsDomainState.Deleted
+                ? "D"
+                : row.State == PlanStatsDomainState.Modified ? "M" : string.Empty;
+            string label = string.IsNullOrEmpty(badge) ? row.Name : badge + "  " + row.Name;
+            var content = new Rect(iconRect.xMax + 4f, rect.y, Mathf.Max(0f, rect.xMax - iconRect.xMax - 8f), rect.height);
+            Color previous = GUI.color;
+            if (row.State == PlanStatsDomainState.Deleted)
+            {
+                GUI.color = new Color(0.95f, 0.4f, 0.36f, 1f);
+            }
+            else if (row.State == PlanStatsDomainState.Modified)
+            {
+                GUI.color = new Color(0.95f, 0.78f, 0.28f, 1f);
+            }
+
+            GUI.Label(content, label);
+            GUI.color = previous;
+            if (Event.current.type == EventType.MouseDown
+                && Event.current.button == 0
+                && rect.Contains(Event.current.mousePosition))
+            {
+                _rowIndex = index;
+                _planIndex = row.Document?.plans != null ? row.Document.plans.Count - 1 : -1;
+                Event.current.Use();
+                Repaint();
+            }
+        }
+
+        private void DrawPlans()
+        {
+            EditorGUILayout.BeginVertical(GUILayout.Width(_midWidth), GUILayout.ExpandHeight(true));
+            PlanStatsDocument document = SelectedDocument();
+            int count = document?.plans != null ? document.plans.Count : 0;
+            EditorGUILayout.LabelField($"Plans ({count})", EditorStyles.boldLabel);
+            if (document?.plans != null)
+            {
+                PlanStatsRecorder.DrawSummary(document.plans);
+            }
+
+            _midScroll = EditorGUILayout.BeginScrollView(_midScroll);
+            if (document == null)
+            {
+                EditorGUILayout.HelpBox("Select a dump on the left.", MessageType.Info);
+            }
+            else if (count == 0)
+            {
+                EditorGUILayout.LabelField("(empty)", EditorStyles.miniLabel);
+            }
+            else
+            {
+                for (int i = count - 1; i >= 0; i--)
+                {
+                    PlanStatsPlanEntry entry = document.plans[i];
+                    Rect row = GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true));
+                    if (Event.current.type == EventType.Repaint && i == _planIndex)
+                    {
+                        EditorGUI.DrawRect(row, new Color(0.17f, 0.36f, 0.53f, 1f));
+                    }
+
+                    Color previous = GUI.color;
+                    if (PlanStatsRecorder.IsFailed(entry))
+                    {
+                        GUI.color = new Color(1f, 0.55f, 0.5f, 1f);
+                    }
+
+                    GUI.Label(new Rect(row.x + 4f, row.y, row.width - 8f, row.height), PlanStatsRecorder.RowLabel(entry));
+                    GUI.color = previous;
+                    if (Event.current.type == EventType.MouseDown
+                        && Event.current.button == 0
+                        && row.Contains(Event.current.mousePosition))
+                    {
+                        _planIndex = i;
+                        Event.current.Use();
+                        Repaint();
+                    }
+                }
+            }
+
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.EndVertical();
+        }
+
+        private void DrawDetail()
+        {
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            _rightScroll = EditorGUILayout.BeginScrollView(_rightScroll);
+            Row row = SelectedRow();
+            PlanStatsDocument document = row?.Document;
+            if (document == null)
+            {
+                EditorGUILayout.HelpBox("Select a plan.", MessageType.Info);
+                EditorGUILayout.EndScrollView();
+                EditorGUILayout.EndVertical();
+                return;
+            }
+
+            if (row.State == PlanStatsDomainState.Deleted)
+            {
+                EditorGUILayout.HelpBox("The linked Domain has been deleted and is unavailable.", MessageType.Warning);
+            }
+            else
+            {
+                using (new EditorGUI.DisabledScope(true))
+                {
+                    EditorGUILayout.ObjectField("Domain", row.Domain, typeof(Domain), false);
+                }
+
+                if (row.State == PlanStatsDomainState.Modified)
+                {
+                    EditorGUILayout.HelpBox("The Domain asset has been modified.", MessageType.Warning);
+                }
+            }
+
+            if (document.plans == null || _planIndex < 0 || _planIndex >= document.plans.Count)
+            {
+                EditorGUILayout.LabelField("Select a plan in the middle.", EditorStyles.miniLabel);
+            }
+            else
+            {
+                PlanStatsRecorder.DrawDetail(document.plans[_planIndex]);
+            }
+
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.EndVertical();
+        }
+
+        private void DrawSplitter(int id, Rect _)
+        {
+            Rect rect = GUILayoutUtility.GetRect(6f, 1f, GUILayout.ExpandHeight(true), GUILayout.Width(6f));
+            EditorGUIUtility.AddCursorRect(rect, MouseCursor.ResizeHorizontal);
+            if (Event.current.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(
+                    new Rect(rect.center.x, rect.y, 1f, rect.height),
+                    new Color(1f, 1f, 1f, 0.16f));
+            }
+
+            if (Event.current.type == EventType.MouseDown
+                && Event.current.button == 0
+                && rect.Contains(Event.current.mousePosition))
+            {
+                _drag = id;
+                Event.current.Use();
+            }
+        }
+
+        private void HandleDrag(Rect _)
+        {
+            if (_drag == 0)
+            {
+                return;
+            }
+
+            if (Event.current.type == EventType.MouseDrag)
+            {
+                if (_drag == 1)
+                {
+                    _leftWidth = Mathf.Clamp(_leftWidth + Event.current.delta.x, 160f, position.width - 420f);
+                }
+                else
+                {
+                    _midWidth = Mathf.Clamp(_midWidth + Event.current.delta.x, 180f, position.width - _leftWidth - 240f);
+                }
+
+                Event.current.Use();
+                Repaint();
+            }
+            else if (Event.current.type == EventType.MouseUp)
+            {
+                _drag = 0;
+                Event.current.Use();
+            }
+        }
+
+        private Row SelectedRow()
+        {
+            if (_rowIndex < 0 || _rowIndex >= _rows.Count)
+            {
+                return null;
+            }
+
+            return _rows[_rowIndex];
+        }
+
+        private PlanStatsDocument SelectedDocument()
+        {
+            return SelectedRow()?.Document;
+        }
+
+        private void RefreshRows(bool force)
+        {
+            string selectedPath = _rowIndex >= 0 && _rowIndex < _rows.Count ? _rows[_rowIndex].Path : null;
+            string[] files = PlanStatsRecorder.ListFiles();
+            var alive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < files.Length; i++)
+            {
+                alive.Add(files[i]);
+            }
+
+            for (int i = _rows.Count - 1; i >= 0; i--)
+            {
+                if (!alive.Contains(_rows[i].Path))
+                {
+                    _rows.RemoveAt(i);
+                }
+            }
+
+            for (int i = 0; i < files.Length; i++)
+            {
+                string path = files[i];
+                long ticks = File.GetLastWriteTimeUtc(path).Ticks;
+                Row row = FindRow(path);
+                if (row == null)
+                {
+                    row = new Row { Path = path };
+                    _rows.Add(row);
+                }
+
+                if (!force && row.Ticks == ticks && row.Document != null)
+                {
+                    row.State = PlanStatsRecorder.Evaluate(row.Document, out row.Domain);
+                    continue;
+                }
+
+                row.Ticks = ticks;
+                row.Name = Path.GetFileNameWithoutExtension(path);
+                row.Document = PlanStatsRecorder.Load(path);
+                row.State = PlanStatsRecorder.Evaluate(row.Document, out row.Domain);
+            }
+
+            _rows.Sort((left, right) => string.Compare(right.Name, left.Name, StringComparison.OrdinalIgnoreCase));
+            _rowIndex = -1;
+            if (!string.IsNullOrEmpty(selectedPath))
+            {
+                for (int i = 0; i < _rows.Count; i++)
+                {
+                    if (string.Equals(_rows[i].Path, selectedPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _rowIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            if (_rowIndex >= _rows.Count)
+            {
+                _rowIndex = _rows.Count - 1;
+            }
+        }
+
+        private Row FindRow(string path)
+        {
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                if (string.Equals(_rows[i].Path, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _rows[i];
+                }
+            }
+
+            return null;
+        }
+
+        private sealed class Row
+        {
+            public string Path;
+            public string Name;
+            public long Ticks;
+            public PlanStatsDocument Document;
+            public PlanStatsDomainState State;
+            public Domain Domain;
+        }
+    }
+}

@@ -10,7 +10,13 @@ namespace UniHTN.Editor
     /// </summary>
     public sealed class RuntimeDebugWindow : EditorWindow
     {
+        private static readonly string[] AgentTabs = { "Alive", "Dead" };
+        private static readonly string[] RightTabs = { "All", "World State", "Blackboard", "Plan", "Stats" };
+
         private readonly List<PlanAgent> _agents = new List<PlanAgent>();
+        private readonly List<PlanAgent> _dead = new List<PlanAgent>();
+        private readonly List<PlanAgent> _previousAlive = new List<PlanAgent>();
+        private readonly Dictionary<PlanAgent, string> _agentNames = new Dictionary<PlanAgent, string>();
         private readonly List<KeyValuePair<WorldKey, int>> _worldEntries = new List<KeyValuePair<WorldKey, int>>();
         private readonly List<PrimitiveTask> _planTasks = new List<PrimitiveTask>();
         private readonly Dictionary<PlanAgent, BlackboardViewState> _blackboardViews = new Dictionary<PlanAgent, BlackboardViewState>();
@@ -26,8 +32,13 @@ namespace UniHTN.Editor
         private bool _draggingSplit;
         private string _agentSearch = string.Empty;
         private string _worldSearch = string.Empty;
+        private string _dumpName = string.Empty;
         private double _nextLiveRepaint;
         private int _worldGroupCount;
+        private int _agentTab;
+        private int _rightTab;
+        private int _statsIndex = -1;
+        private PlanAgent _statsAgent;
 
         [MenuItem("UniHTN/Runtime Debugger")]
         public static void Open()
@@ -57,7 +68,14 @@ namespace UniHTN.Editor
             {
                 _selected = null;
                 _agents.Clear();
+                _dead.Clear();
+                _previousAlive.Clear();
+                _agentNames.Clear();
                 _blackboardViews.Clear();
+                _statsAgent = null;
+                _statsIndex = -1;
+                _dumpName = string.Empty;
+                PlanStatsRecorder.Clear();
             }
 
             Repaint();
@@ -152,7 +170,7 @@ namespace UniHTN.Editor
             {
                 if (GUI.Button(
                         new Rect(x, bar.y, disableWidth, height),
-                        new GUIContent("Disable All", "失活所有 Agent"),
+                        new GUIContent("Disable All", "Disable all agents"),
                         EditorStyles.toolbarButton))
                 {
                     SetAllAgentsEnabled(false);
@@ -161,7 +179,7 @@ namespace UniHTN.Editor
                 x += disableWidth;
                 if (GUI.Button(
                         new Rect(x, bar.y, enableWidth, height),
-                        new GUIContent("Enable All", "激活所有 Agent"),
+                        new GUIContent("Enable All", "Enable all agents"),
                         EditorStyles.toolbarButton))
                 {
                     SetAllAgentsEnabled(true);
@@ -279,13 +297,45 @@ namespace UniHTN.Editor
             }
 
             HtnSystem.CollectAgents(_agents);
-
-            if (_selected != null && (!_agents.Contains(_selected) || _selected.disposed))
+            for (int i = 0; i < _previousAlive.Count; i++)
             {
-                _selected = null;
+                PlanAgent previous = _previousAlive[i];
+                if (previous == null)
+                {
+                    continue;
+                }
+
+                if (previous.go != null)
+                {
+                    _agentNames[previous] = previous.go.name;
+                }
+
+                if (previous.disposed || !_agents.Contains(previous))
+                {
+                    if (!_dead.Contains(previous))
+                    {
+                        _dead.Add(previous);
+                    }
+                }
+            }
+
+            _previousAlive.Clear();
+            for (int i = 0; i < _agents.Count; i++)
+            {
+                PlanAgent agent = _agents[i];
+                _previousAlive.Add(agent);
+                if (agent != null && agent.go != null)
+                {
+                    _agentNames[agent] = agent.go.name;
+                }
             }
 
             PruneBlackboardViews();
+        }
+
+        private bool IsDead(PlanAgent agent)
+        {
+            return agent != null && _dead.Contains(agent);
         }
 
         private void PruneBlackboardViews()
@@ -293,7 +343,7 @@ namespace UniHTN.Editor
             _blackboardViewPrune.Clear();
             foreach (KeyValuePair<PlanAgent, BlackboardViewState> pair in _blackboardViews)
             {
-                if (pair.Key == null || pair.Key.disposed || !_agents.Contains(pair.Key))
+                if (pair.Key == null || (!_agents.Contains(pair.Key) && !_dead.Contains(pair.Key)))
                 {
                     _blackboardViewPrune.Add(pair.Key);
                 }
@@ -308,16 +358,26 @@ namespace UniHTN.Editor
         private void DrawLeftPane()
         {
             EditorGUILayout.BeginVertical(GUILayout.Width(_leftWidth), GUILayout.ExpandHeight(true));
-            EditorGUILayout.Space(6f);
+            EditorGUILayout.Space(4f);
+            int agentTab = _agentTab;
+            int nextAgentTab = GUILayout.Toolbar(agentTab, AgentTabs, EditorStyles.toolbarButton);
+            if (nextAgentTab != agentTab)
+            {
+                _agentTab = nextAgentTab;
+                Repaint();
+            }
 
+            EditorGUILayout.Space(4f);
+
+            List<PlanAgent> source = agentTab == 0 ? _agents : _dead;
             // 用进入本帧时的搜索词过滤。搜索框在后面才改字符串，避免和上一帧的布局行数不一致。
             string query = AgentQuery();
             int shown = 0;
             if (EditorApplication.isPlaying)
             {
-                for (int i = 0; i < _agents.Count; i++)
+                for (int i = 0; i < source.Count; i++)
                 {
-                    if (AgentMatches(_agents[i], query))
+                    if (AgentMatches(source[i], query))
                     {
                         shown++;
                     }
@@ -325,8 +385,8 @@ namespace UniHTN.Editor
             }
 
             string title = EditorApplication.isPlaying && query.Length > 0
-                ? $"Agents ({shown}/{_agents.Count})"
-                : $"Agents ({_agents.Count})";
+                ? $"Agents ({shown}/{source.Count})"
+                : $"Agents ({source.Count})";
             EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
 
             if (EditorApplication.isPlaying)
@@ -345,9 +405,9 @@ namespace UniHTN.Editor
             {
                 EditorGUILayout.HelpBox("Start Play Mode to list PlanAgents.", MessageType.Info);
             }
-            else if (_agents.Count == 0)
+            else if (source.Count == 0)
             {
-                EditorGUILayout.HelpBox("No active PlanAgent.", MessageType.Info);
+                EditorGUILayout.HelpBox(agentTab == 0 ? "No active PlanAgent." : "No dead PlanAgent.", MessageType.Info);
             }
             else if (shown == 0)
             {
@@ -356,14 +416,14 @@ namespace UniHTN.Editor
             else
             {
                 int rowIndex = 0;
-                for (int i = 0; i < _agents.Count; i++)
+                for (int i = 0; i < source.Count; i++)
                 {
-                    if (!AgentMatches(_agents[i], query))
+                    if (!AgentMatches(source[i], query))
                     {
                         continue;
                     }
 
-                    DrawAgentRow(_agents[i], rowIndex);
+                    DrawAgentRow(source[i], rowIndex);
                     rowIndex++;
                 }
             }
@@ -377,7 +437,22 @@ namespace UniHTN.Editor
             return string.IsNullOrEmpty(_agentSearch) ? string.Empty : _agentSearch.Trim();
         }
 
-        private static bool AgentMatches(PlanAgent agent, string query)
+        private string AgentLabel(PlanAgent agent)
+        {
+            if (agent != null && agent.go != null)
+            {
+                return agent.go.name;
+            }
+
+            if (agent != null && _agentNames.TryGetValue(agent, out string cached) && !string.IsNullOrEmpty(cached))
+            {
+                return cached;
+            }
+
+            return "(missing GameObject)";
+        }
+
+        private bool AgentMatches(PlanAgent agent, string query)
         {
             if (agent == null)
             {
@@ -389,7 +464,7 @@ namespace UniHTN.Editor
                 return true;
             }
 
-            string name = agent.go != null ? agent.go.name : "(missing GameObject)";
+            string name = AgentLabel(agent);
             if (name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return true;
@@ -407,7 +482,7 @@ namespace UniHTN.Editor
                 return;
             }
 
-            string label = agent.go != null ? agent.go.name : "(missing GameObject)";
+            string label = AgentLabel(agent);
             bool selected = agent == _selected;
             Rect row = GUILayoutUtility.GetRect(1f, 22f, GUILayout.ExpandWidth(true));
             bool hover = row.Contains(Event.current.mousePosition);
@@ -529,21 +604,46 @@ namespace UniHTN.Editor
                 return;
             }
 
-            _rightScroll = EditorGUILayout.BeginScrollView(_rightScroll);
+            int rightTab = _rightTab;
+            int nextRightTab = GUILayout.Toolbar(rightTab, RightTabs, EditorStyles.toolbarButton);
+            if (nextRightTab != rightTab)
+            {
+                _rightTab = nextRightTab;
+                Repaint();
+            }
 
-            DrawAgentHeader(_selected);
+            bool readOnly = IsDead(_selected);
+            _rightScroll = EditorGUILayout.BeginScrollView(_rightScroll);
+            DrawAgentHeader(_selected, readOnly);
             EditorGUILayout.Space(6);
-            DrawWorldState(_selected);
-            EditorGUILayout.Space(6);
-            DrawBlackboard(_selected);
-            EditorGUILayout.Space(6);
-            DrawPlan(_selected);
+            switch (rightTab)
+            {
+                case 1:
+                    DrawWorldState(_selected, !readOnly);
+                    break;
+                case 2:
+                    DrawBlackboard(_selected, !readOnly);
+                    break;
+                case 3:
+                    DrawPlan(_selected);
+                    break;
+                case 4:
+                    DrawStats(_selected);
+                    break;
+                default:
+                    DrawWorldState(_selected, !readOnly);
+                    EditorGUILayout.Space(6);
+                    DrawBlackboard(_selected, !readOnly);
+                    EditorGUILayout.Space(6);
+                    DrawPlan(_selected);
+                    break;
+            }
 
             EditorGUILayout.EndScrollView();
             EditorGUILayout.EndVertical();
         }
 
-        private void DrawAgentHeader(PlanAgent agent)
+        private void DrawAgentHeader(PlanAgent agent, bool readOnly)
         {
             BeginSection("Agent");
             using (new EditorGUI.DisabledScope(true))
@@ -551,27 +651,33 @@ namespace UniHTN.Editor
                 EditorGUILayout.ObjectField("Domain", agent.domain, typeof(Domain), false);
             }
 
-            EditorGUI.BeginChangeCheck();
-            bool enabled = EditorGUILayout.Toggle("Enabled", agent.enabled);
-            if (EditorGUI.EndChangeCheck())
+            using (new EditorGUI.DisabledScope(readOnly))
             {
-                agent.enabled = enabled;
-                Repaint();
+                EditorGUI.BeginChangeCheck();
+                bool enabled = EditorGUILayout.Toggle("Enabled", agent.enabled);
+                if (EditorGUI.EndChangeCheck() && !readOnly)
+                {
+                    agent.enabled = enabled;
+                    Repaint();
+                }
             }
 
-            Rect goRect = EditorGUILayout.GetControlRect();
-            if (Event.current.type == EventType.MouseDown
-                && Event.current.clickCount == 2
-                && goRect.Contains(Event.current.mousePosition)
-                && agent.go != null)
+            if (!readOnly)
             {
-                FocusAgentGameObject(agent.go);
-                Event.current.Use();
-            }
+                Rect goRect = EditorGUILayout.GetControlRect();
+                if (Event.current.type == EventType.MouseDown
+                    && Event.current.clickCount == 2
+                    && goRect.Contains(Event.current.mousePosition)
+                    && agent.go != null)
+                {
+                    FocusAgentGameObject(agent.go);
+                    Event.current.Use();
+                }
 
-            using (new EditorGUI.DisabledScope(true))
-            {
-                EditorGUI.ObjectField(goRect, "GameObject", agent.go, typeof(GameObject), true);
+                using (new EditorGUI.DisabledScope(true))
+                {
+                    EditorGUI.ObjectField(goRect, "GameObject", agent.go, typeof(GameObject), true);
+                }
             }
 
             EndSection();
@@ -584,7 +690,7 @@ namespace UniHTN.Editor
             SceneView.lastActiveSceneView?.FrameSelected();
         }
 
-        private void DrawWorldState(PlanAgent agent)
+        private void DrawWorldState(PlanAgent agent, bool editable)
         {
             agent.world.CopyTo(_worldEntries);
             _worldEntries.Sort(CompareWorldEntries);
@@ -612,7 +718,7 @@ namespace UniHTN.Editor
             bool searching = !string.IsNullOrEmpty(WorldQuery());
             for (int i = 0; i < _worldGroupCount; i++)
             {
-                DrawWorldTagGroup(agent, _worldGroups[i], searching);
+                DrawWorldTagGroup(agent, _worldGroups[i], searching, editable);
             }
 
             EndSection();
@@ -692,7 +798,7 @@ namespace UniHTN.Editor
             return (tagName + "." + keyName).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private void DrawWorldTagGroup(PlanAgent agent, WorldTagGroup group, bool searching)
+        private void DrawWorldTagGroup(PlanAgent agent, WorldTagGroup group, bool searching, bool editable)
         {
             bool storedOpen = !_collapsedWorldTags.Contains(group.TagId);
             bool expanded = searching || storedOpen;
@@ -747,7 +853,7 @@ namespace UniHTN.Editor
                 int index = group.Indices[i];
                 WorldKey key = _worldEntries[index].Key;
                 DescribeWorldKey(key, out _, out string keyName);
-                DrawWorldRow(agent, key, _worldEntries[index].Value, keyName);
+                DrawWorldRow(agent, key, _worldEntries[index].Value, keyName, editable);
             }
 
             EditorGUI.indentLevel--;
@@ -800,7 +906,7 @@ namespace UniHTN.Editor
             keyName = $"#{key.Index}";
         }
 
-        private static void DrawWorldRow(PlanAgent agent, WorldKey key, int raw, string labelText)
+        private static void DrawWorldRow(PlanAgent agent, WorldKey key, int raw, string labelText, bool editable)
         {
             Rect row = EditorGUILayout.GetControlRect();
             const float typeWidth = 52f;
@@ -812,11 +918,14 @@ namespace UniHTN.Editor
             EditorGUI.LabelField(label, labelText);
             EditorGUI.LabelField(type, key.Type.ToString(), EditorStyles.miniLabel);
 
-            EditorGUI.BeginChangeCheck();
-            int next = DrawWorldValue(field, key.Type, raw);
-            if (EditorGUI.EndChangeCheck())
+            using (new EditorGUI.DisabledScope(!editable))
             {
-                agent.world.RawSet(key, next);
+                EditorGUI.BeginChangeCheck();
+                int next = DrawWorldValue(field, key.Type, raw);
+                if (EditorGUI.EndChangeCheck() && editable)
+                {
+                    agent.world.RawSet(key, next);
+                }
             }
         }
 
@@ -846,7 +955,7 @@ namespace UniHTN.Editor
             }
         }
 
-        private void DrawBlackboard(PlanAgent agent)
+        private void DrawBlackboard(PlanAgent agent, bool editable)
         {
             Blackboard blackboard = agent.existingBlackboard;
             int count = blackboard != null ? blackboard.Count : 0;
@@ -865,7 +974,82 @@ namespace UniHTN.Editor
             }
 
             float width = Mathf.Max(80f, position.width - _leftWidth - 48f);
-            BlackboardValueGUI.Draw(blackboard, state, width);
+            using (new EditorGUI.DisabledScope(!editable))
+            {
+                BlackboardValueGUI.Draw(blackboard, state, width);
+            }
+
+            EndSection();
+        }
+
+        private void DrawStats(PlanAgent agent)
+        {
+            IReadOnlyList<PlanStatsPlanEntry> plans = PlanStatsRecorder.GetPlans(agent);
+            if (_statsAgent != agent)
+            {
+                _statsAgent = agent;
+                _statsIndex = plans.Count - 1;
+                _dumpName = PlanStatsRecorder.DefaultName(agent);
+            }
+
+            if (_statsIndex >= plans.Count)
+            {
+                _statsIndex = plans.Count - 1;
+            }
+
+            BeginSection($"Stats ({plans.Count}/{PlanStatsRecorder.Capacity})");
+            EditorGUILayout.BeginHorizontal();
+            _dumpName = EditorGUILayout.TextField(_dumpName);
+            if (GUILayout.Button("Dump", GUILayout.Width(70f)))
+            {
+                string path = PlanStatsRecorder.Dump(agent, _dumpName);
+                EditorUtility.RevealInFinder(path);
+            }
+
+            EditorGUILayout.EndHorizontal();
+            PlanStatsRecorder.DrawSummary(plans);
+
+            if (plans.Count == 0)
+            {
+                EditorGUILayout.LabelField("No plans recorded yet.", EditorStyles.miniLabel);
+                EndSection();
+                return;
+            }
+
+            for (int i = plans.Count - 1; i >= 0; i--)
+            {
+                PlanStatsPlanEntry entry = plans[i];
+                Rect row = GUILayoutUtility.GetRect(1f, 20f, GUILayout.ExpandWidth(true));
+                if (Event.current.type == EventType.Repaint && i == _statsIndex)
+                {
+                    EditorGUI.DrawRect(row, new Color(0.17f, 0.36f, 0.53f, 1f));
+                }
+
+                var content = new Rect(row.x + 4f, row.y, row.width - 8f, row.height);
+                Color previous = GUI.color;
+                if (PlanStatsRecorder.IsFailed(entry))
+                {
+                    GUI.color = new Color(1f, 0.55f, 0.5f, 1f);
+                }
+
+                GUI.Label(content, PlanStatsRecorder.RowLabel(entry));
+                GUI.color = previous;
+                if (Event.current.type == EventType.MouseDown
+                    && Event.current.button == 0
+                    && row.Contains(Event.current.mousePosition))
+                {
+                    _statsIndex = i;
+                    Event.current.Use();
+                    Repaint();
+                }
+            }
+
+            if (_statsIndex >= 0 && _statsIndex < plans.Count)
+            {
+                EditorGUILayout.Space(4f);
+                PlanStatsRecorder.DrawDetail(plans[_statsIndex]);
+            }
+
             EndSection();
         }
 

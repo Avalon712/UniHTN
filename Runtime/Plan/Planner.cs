@@ -30,11 +30,28 @@ namespace UniHTN
         private static readonly List<PrimitiveTask> Result = new List<PrimitiveTask>(32);
         private static readonly List<UndoOp> Undo = new List<UndoOp>(128);
         private static readonly List<MethodPlanStep> MethodTrace = new List<MethodPlanStep>(16);
+#if UNITY_EDITOR
+        private static readonly List<PrimitiveTask> EditorTasks = new List<PrimitiveTask>(32);
+        private static readonly List<MethodPlanStep> EditorMethods = new List<MethodPlanStep>(16);
+#endif
 
         public static void Plan(PlanAgent agent)
         {
             agent.plan.Clear();
+#if UNITY_EDITOR
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool ok = TryPlan(agent.world, agent.domain, EditorTasks, EditorMethods);
+            double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0
+                / System.Diagnostics.Stopwatch.Frequency;
+            for (int i = 0; i < EditorTasks.Count; i++)
+            {
+                agent.plan.Enqueue(EditorTasks[i]);
+            }
+
+            EditorPlanSink.Record(agent, ok, elapsedMs, EditorTasks, EditorMethods);
+#else
             DoPlan(agent.world, agent.domain, agent.plan, null);
+#endif
         }
 
         /// <summary>

@@ -14,6 +14,9 @@ namespace UniHTN
                 {
                     if (agent.world.Satisfy(new Condition(precondition))) continue;
                     task.FailIfUnsatisfyTaskPrecondition(agent);
+#if UNITY_EDITOR
+                    EditorPlanSink.Report(agent, task != null ? task.name : "(null)", 1);
+#endif
                     agent.plan.Clear(); //本次计划失败，需要重新规划
                     return;
                 }
@@ -23,11 +26,20 @@ namespace UniHTN
             
             if (status == ETaskExecuteStatus.Failed)
             {
+#if UNITY_EDITOR
+                EditorPlanSink.Report(agent, task != null ? task.name : "(null)", 2);
+#endif
                 agent.plan.Clear(); //本次计划失败，需要重新规划
             } 
             else if (status == ETaskExecuteStatus.Succeeded)
             {
                 agent.plan.Dequeue();
+#if UNITY_EDITOR
+                if (agent.plan.IsEmpty)
+                {
+                    EditorPlanSink.Report(agent, null, 0);
+                }
+#endif
             }
             
         }
