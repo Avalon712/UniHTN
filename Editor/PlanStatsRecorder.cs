@@ -182,14 +182,21 @@ namespace UniHTN.Editor
             return entry.outcome == 1 ? "Succeeded" : "Running";
         }
 
+        private const string OkMark = "<b>[<color=#3ecf6e>√</color>]</b>";
+        private const string FailMark = "<b>[<color=#ff5c5c>×</color>]</b>";
+        private const string RunMark = "<b>[<color=#f0c14a>~</color>]</b>";
+
         public const string SymbolTips =
-            "[√] succeeded    [×] failed    [P] precondition not satisfied    [F] task returned failure    [~] running";
+            OkMark + " succeeded    " + FailMark + " failed    <b>[P]</b> precondition not satisfied    <b>[F]</b> task returned failure    " + RunMark + " running";
+
+        private static GUIStyle _richLabel;
+        private static GUIStyle _richMini;
 
         public static string RowLabel(PlanStatsPlanEntry entry)
         {
             if (entry == null)
             {
-                return "[×]";
+                return FailMark;
             }
 
             string time = CompactElapsed(entry.elapsedMs);
@@ -198,13 +205,28 @@ namespace UniHTN.Editor
                 string code = FailureCode(entry.failureReason);
                 string task = string.IsNullOrEmpty(entry.failedTask) ? "Planning failed" : entry.failedTask;
                 return string.IsNullOrEmpty(code)
-                    ? $"[×] {task} {time}"
-                    : $"[×] {code} {task} {time}";
+                    ? $"{FailMark} {task} {time}"
+                    : $"{FailMark} {code} {task} {time}";
             }
 
-            string mark = entry.outcome == 1 ? "[√]" : "[~]";
+            string mark = entry.outcome == 1 ? OkMark : RunMark;
             string first = entry.tasks != null && entry.tasks.Count > 0 ? entry.tasks[0].name : "(empty)";
             return $"{mark} {first} {time}";
+        }
+
+        public static void DrawSymbolTips()
+        {
+            DrawRichTip(SymbolTips);
+        }
+
+        public static void DrawWindowTips()
+        {
+            DrawRichTip("<b>M</b>  modified    <b>D</b>  deleted    <b>O</b>  obsolete    " + SymbolTips);
+        }
+
+        private static void DrawRichTip(string text)
+        {
+            EditorGUILayout.LabelField(text, RichMini());
         }
 
         public static void PaintPlanRow(Rect row, PlanStatsPlanEntry entry, int stripe, bool selected)
@@ -223,19 +245,39 @@ namespace UniHTN.Editor
                 }
             }
 
-            GUI.Label(new Rect(row.x + 4f, row.y, Mathf.Max(0f, row.width - 8f), row.height), RowLabel(entry));
+            GUI.Label(new Rect(row.x + 4f, row.y, Mathf.Max(0f, row.width - 8f), row.height), RowLabel(entry), RichLabel());
+        }
+
+        private static GUIStyle RichLabel()
+        {
+            if (_richLabel == null)
+            {
+                _richLabel = new GUIStyle(EditorStyles.label) { richText = true };
+            }
+
+            return _richLabel;
+        }
+
+        private static GUIStyle RichMini()
+        {
+            if (_richMini == null)
+            {
+                _richMini = new GUIStyle(EditorStyles.wordWrappedMiniLabel) { richText = true };
+            }
+
+            return _richMini;
         }
 
         private static string FailureCode(string reason)
         {
             if (reason == "Precondition not satisfied")
             {
-                return "[P]";
+                return "<b>[P]</b>";
             }
 
             if (reason == "Task returned failure")
             {
-                return "[F]";
+                return "<b>[F]</b>";
             }
 
             return string.Empty;
@@ -714,7 +756,56 @@ namespace UniHTN.Editor
                     EditorGUILayout.LabelField(tag, EditorStyles.miniBoldLabel);
                 }
 
-                EditorGUILayout.LabelField($"    {item.key}  {item.type}  {item.value}", EditorStyles.miniLabel);
+                DrawWorldRow(item);
+            }
+        }
+
+        private static void DrawWorldRow(PlanStatsWorldEntry item)
+        {
+            Rect row = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+            const float typeWidth = 58f;
+            float labelWidth = Mathf.Clamp(row.width * 0.42f, 96f, 200f);
+            var label = new Rect(row.x, row.y, labelWidth, row.height);
+            var typeRect = new Rect(label.xMax + 4f, row.y, typeWidth, row.height);
+            var field = new Rect(typeRect.xMax + 6f, row.y, Mathf.Max(40f, row.xMax - typeRect.xMax - 6f), row.height);
+            if (!Enum.TryParse(item.type, out EDataType dataType))
+            {
+                dataType = EDataType.Int;
+            }
+
+            EditorGUI.LabelField(label, item.key);
+            using (new EditorGUI.DisabledScope(true))
+            {
+                EditorGUI.EnumPopup(typeRect, dataType);
+                DrawWorldValue(field, dataType, item.raw);
+            }
+        }
+
+        private static void DrawWorldValue(Rect rect, EDataType type, int raw)
+        {
+            switch (type)
+            {
+                case EDataType.Bool:
+                    EditorGUI.Toggle(rect, raw != 0);
+                    break;
+                case EDataType.Float:
+                    EditorGUI.FloatField(rect, BitConverter.Int32BitsToSingle(raw));
+                    break;
+                case EDataType.UInt:
+                    EditorGUI.LongField(rect, (uint)raw);
+                    break;
+                case EDataType.Short:
+                    EditorGUI.IntField(rect, (short)raw);
+                    break;
+                case EDataType.UShort:
+                    EditorGUI.IntField(rect, (ushort)raw);
+                    break;
+                case EDataType.Byte:
+                    EditorGUI.IntField(rect, (byte)raw);
+                    break;
+                default:
+                    EditorGUI.IntField(rect, raw);
+                    break;
             }
         }
 
@@ -753,10 +844,9 @@ namespace UniHTN.Editor
                 {
                     ListConditionDrawer.DrawReadonlyLayout(ParsePacks(task.conditionPacks));
                 }
-                else if (task.preconditions != null && task.preconditions.Count > 0)
+                else if (TryRebuildConditions(task.preconditions, out List<ulong> conditions))
                 {
-                    EditorGUILayout.LabelField("Preconditions", EditorStyles.miniBoldLabel);
-                    DrawLines(task.preconditions);
+                    ListConditionDrawer.DrawReadonlyLayout(conditions);
                 }
                 else
                 {
@@ -767,10 +857,9 @@ namespace UniHTN.Editor
                 {
                     EffectListDrawer.DrawReadonlyLayout(ParsePacks(task.effectPacks));
                 }
-                else if (task.effects != null && task.effects.Count > 0)
+                else if (TryRebuildEffects(task.effects, out List<ulong> effects))
                 {
-                    EditorGUILayout.LabelField("Effects", EditorStyles.miniBoldLabel);
-                    DrawLines(task.effects);
+                    EffectListDrawer.DrawReadonlyLayout(effects);
                 }
                 else
                 {
@@ -799,17 +888,278 @@ namespace UniHTN.Editor
             return values;
         }
 
-        private static void DrawLines(List<string> lines)
+        private static bool TryRebuildConditions(List<string> lines, out List<ulong> packed)
         {
+            packed = null;
             if (lines == null || lines.Count == 0)
             {
-                EditorGUILayout.LabelField("(none)", EditorStyles.miniLabel);
-                return;
+                return false;
             }
 
+            List<WorldKeyLookup.WorldKeyOption> options = WorldKeyLookup.GetAllOptions();
+            var values = new List<ulong>(lines.Count);
             for (int i = 0; i < lines.Count; i++)
             {
-                EditorGUILayout.LabelField(lines[i], EditorStyles.miniLabel);
+                if (!TryParseConditionLine(lines[i], options, out ulong value))
+                {
+                    return false;
+                }
+
+                values.Add(value);
+            }
+
+            packed = values;
+            return true;
+        }
+
+        private static bool TryParseConditionLine(string line, List<WorldKeyLookup.WorldKeyOption> options, out ulong packed)
+        {
+            packed = 0;
+            if (string.IsNullOrEmpty(line))
+            {
+                return false;
+            }
+
+            string[] symbols = { "<=", ">=", "==", "!=", "<", ">" };
+            int split = -1;
+            string symbol = null;
+            for (int i = 0; i < symbols.Length; i++)
+            {
+                int index = line.IndexOf(" " + symbols[i] + " ", StringComparison.Ordinal);
+                if (index >= 0 && (split < 0 || index < split))
+                {
+                    split = index;
+                    symbol = symbols[i];
+                }
+            }
+
+            if (split < 0)
+            {
+                return false;
+            }
+
+            string name = line.Substring(0, split);
+            string data = line.Substring(split + symbol.Length + 2);
+            WorldKeyLookup.WorldKeyOption option = default;
+            bool found = false;
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (options[i].DisplayName == name)
+                {
+                    option = options[i];
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found || !TryParseRaw(option.DataType, data, out int raw) || !TryParseOperator(symbol, out EOperator op))
+            {
+                return false;
+            }
+
+            packed = Condition.Pack(option.Packed, op, raw);
+            return true;
+        }
+
+        private static bool TryRebuildEffects(List<string> lines, out List<ulong> packed)
+        {
+            packed = null;
+            if (lines == null || lines.Count == 0)
+            {
+                return false;
+            }
+
+            List<WorldKeyLookup.WorldKeyOption> options = WorldKeyLookup.GetAllOptions();
+            var values = new List<ulong>(lines.Count);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (!TryParseEffectLine(lines[i], options, out ulong value))
+                {
+                    return false;
+                }
+
+                values.Add(value);
+            }
+
+            packed = values;
+            return true;
+        }
+
+        private static bool TryParseEffectLine(string line, List<WorldKeyLookup.WorldKeyOption> options, out ulong packed)
+        {
+            packed = 0;
+            if (string.IsNullOrEmpty(line))
+            {
+                return false;
+            }
+
+            EEffectType type = EEffectType.Set;
+            string keyName = line;
+            string data = "0";
+            int custom = line.IndexOf(" (Custom) ", StringComparison.Ordinal);
+            if (custom >= 0)
+            {
+                type = EEffectType.Custom;
+                keyName = line.Substring(0, custom);
+                data = line.Substring(custom + " (Custom) ".Length);
+            }
+            else if (line.EndsWith(" unsatisfy", StringComparison.Ordinal))
+            {
+                type = EEffectType.Unsatisfy;
+                keyName = line.Substring(0, line.Length - " unsatisfy".Length);
+            }
+            else if (line.EndsWith(" !", StringComparison.Ordinal))
+            {
+                type = EEffectType.Invert;
+                keyName = line.Substring(0, line.Length - 2);
+            }
+            else
+            {
+                int space = line.LastIndexOf(' ');
+                if (space > 0)
+                {
+                    string tail = line.Substring(space + 1);
+                    if (tail.Length > 1 && (tail[0] == '+' || tail[0] == '-' || tail[0] == '*' || tail[0] == '/' || tail[0] == '%'))
+                    {
+                        keyName = line.Substring(0, space);
+                        data = tail.Substring(1);
+                        type = tail[0] == '+' ? EEffectType.Add
+                            : tail[0] == '-' ? EEffectType.Subtract
+                            : tail[0] == '*' ? EEffectType.Multiply
+                            : tail[0] == '/' ? EEffectType.Divide
+                            : EEffectType.Modulo;
+                    }
+                    else
+                    {
+                        keyName = line.Substring(0, space);
+                        data = tail;
+                        type = EEffectType.Set;
+                    }
+                }
+            }
+
+            WorldKeyLookup.WorldKeyOption option = default;
+            bool found = false;
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (options[i].KeyName == keyName || options[i].DisplayName == keyName)
+                {
+                    option = options[i];
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                return false;
+            }
+
+            int raw = 0;
+            if (type != EEffectType.Invert && type != EEffectType.Unsatisfy && !TryParseRaw(option.DataType, data, out raw))
+            {
+                return false;
+            }
+
+            packed = Effect.Pack(option.Packed, type, raw);
+            return true;
+        }
+
+        private static bool TryParseOperator(string symbol, out EOperator op)
+        {
+            switch (symbol)
+            {
+                case "==":
+                    op = EOperator.Equal;
+                    return true;
+                case "!=":
+                    op = EOperator.NotEqual;
+                    return true;
+                case "<":
+                    op = EOperator.Less;
+                    return true;
+                case "<=":
+                    op = EOperator.LessOrEqual;
+                    return true;
+                case ">":
+                    op = EOperator.Greater;
+                    return true;
+                case ">=":
+                    op = EOperator.GreaterOrEqual;
+                    return true;
+                default:
+                    op = EOperator.Equal;
+                    return false;
+            }
+        }
+
+        private static bool TryParseRaw(EDataType type, string text, out int raw)
+        {
+            raw = 0;
+            if (string.IsNullOrEmpty(text))
+            {
+                return false;
+            }
+
+            switch (type)
+            {
+                case EDataType.Bool:
+                    if (text == "true")
+                    {
+                        raw = 1;
+                        return true;
+                    }
+
+                    if (text == "false")
+                    {
+                        raw = 0;
+                        return true;
+                    }
+
+                    return false;
+                case EDataType.Float:
+                    if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float number)
+                        && !float.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out number))
+                    {
+                        return false;
+                    }
+
+                    raw = BitConverter.SingleToInt32Bits(number);
+                    return true;
+                case EDataType.UInt:
+                    if (!uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint unsigned))
+                    {
+                        return false;
+                    }
+
+                    raw = (int)unsigned;
+                    return true;
+                case EDataType.Short:
+                    if (!short.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out short signed))
+                    {
+                        return false;
+                    }
+
+                    raw = signed;
+                    return true;
+                case EDataType.UShort:
+                    if (!ushort.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out ushort wide))
+                    {
+                        return false;
+                    }
+
+                    raw = wide;
+                    return true;
+                case EDataType.Byte:
+                    if (!byte.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out byte small))
+                    {
+                        return false;
+                    }
+
+                    raw = small;
+                    return true;
+                default:
+                    return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out raw);
             }
         }
 

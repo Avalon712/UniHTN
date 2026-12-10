@@ -60,6 +60,7 @@ namespace UniHTN.Editor
             DrawSplitter(2, body);
             DrawDetail();
             EditorGUILayout.EndHorizontal();
+            PlanStatsRecorder.DrawWindowTips();
             HandleDrag(body);
         }
 
@@ -79,7 +80,6 @@ namespace UniHTN.Editor
             }
 
             EditorGUILayout.EndScrollView();
-            EditorGUILayout.LabelField("M  modified    D  deleted    O  outdated", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndVertical();
         }
 
@@ -154,7 +154,7 @@ namespace UniHTN.Editor
             }
             else if (SelectedRow()?.State == PlanStatsDomainState.Obsolete)
             {
-                EditorGUILayout.LabelField("This dump is outdated.", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField("This dump is obsolete.", EditorStyles.miniLabel);
             }
             else
             {
@@ -187,7 +187,6 @@ namespace UniHTN.Editor
             }
 
             EditorGUILayout.EndScrollView();
-            EditorGUILayout.LabelField(PlanStatsRecorder.SymbolTips, EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndVertical();
         }
 
@@ -200,7 +199,7 @@ namespace UniHTN.Editor
             if (document == null)
             {
                 string message = row != null && row.State == PlanStatsDomainState.Obsolete
-                    ? "This dump is outdated and could not be parsed."
+                    ? "This dump is obsolete and could not be parsed."
                     : "Select a plan.";
                 EditorGUILayout.HelpBox(message, MessageType.Info);
                 EditorGUILayout.EndScrollView();

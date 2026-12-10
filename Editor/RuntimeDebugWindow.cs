@@ -1047,7 +1047,7 @@ namespace UniHTN.Editor
             }
 
             EditorGUILayout.EndScrollView();
-            EditorGUILayout.LabelField(PlanStatsRecorder.SymbolTips, EditorStyles.wordWrappedMiniLabel);
+            PlanStatsRecorder.DrawSymbolTips();
             EditorGUILayout.EndVertical();
             Rect split = GUILayoutUtility.GetRect(6f, 1f, GUILayout.ExpandHeight(true), GUILayout.Width(6f));
             EditorGUIUtility.AddCursorRect(split, MouseCursor.ResizeHorizontal);
