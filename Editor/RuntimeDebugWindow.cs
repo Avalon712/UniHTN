@@ -114,11 +114,16 @@ namespace UniHTN.Editor
             DrawToolbar();
             RefreshAgents();
 
+            bool statsTab = _rightTab == 4;
             Rect body = EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
             DrawLeftPane();
             DrawVerticalSplitter();
             DrawRightPane();
             EditorGUILayout.EndHorizontal();
+            if (statsTab)
+            {
+                PlanStatsRecorder.DrawSymbolTips();
+            }
 
             HandleSplitterDrag(body);
         }
@@ -1047,7 +1052,6 @@ namespace UniHTN.Editor
             }
 
             EditorGUILayout.EndScrollView();
-            PlanStatsRecorder.DrawSymbolTips();
             EditorGUILayout.EndVertical();
             Rect split = GUILayoutUtility.GetRect(6f, 1f, GUILayout.ExpandHeight(true), GUILayout.Width(6f));
             EditorGUIUtility.AddCursorRect(split, MouseCursor.ResizeHorizontal);
@@ -1117,39 +1121,8 @@ namespace UniHTN.Editor
                 return;
             }
 
-            EditorGUILayout.LabelField("Preconditions", EditorStyles.miniBoldLabel);
-            if (task.preconditions == null || task.preconditions.Count == 0)
-            {
-                EditorGUILayout.LabelField("(none)", EditorStyles.miniLabel);
-            }
-            else
-            {
-                for (int i = 0; i < task.preconditions.Count; i++)
-                {
-                    Condition condition = task.preconditions[i];
-                    string key = WorldKeyLookup.GetDisplayName(condition.WorldKey);
-                    EditorGUILayout.LabelField(
-                        $"{key} {Condition.OperatorSymbol(condition.Operator)} {condition.FormatData()}",
-                        EditorStyles.miniLabel);
-                }
-            }
-
-            EditorGUILayout.LabelField("Effects", EditorStyles.miniBoldLabel);
-            if (task.effects == null || task.effects.Count == 0)
-            {
-                EditorGUILayout.LabelField("(none)", EditorStyles.miniLabel);
-            }
-            else
-            {
-                for (int i = 0; i < task.effects.Count; i++)
-                {
-                    string brief = EffectListDrawer.FormatBrief(task.effects[i]);
-                    if (!string.IsNullOrEmpty(brief))
-                    {
-                        EditorGUILayout.LabelField(brief, EditorStyles.miniLabel);
-                    }
-                }
-            }
+            ListConditionDrawer.DrawReadonlyLayout(task.preconditions);
+            EffectListDrawer.DrawReadonlyLayout(task.effects);
 
             EditorGUILayout.EndVertical();
         }
