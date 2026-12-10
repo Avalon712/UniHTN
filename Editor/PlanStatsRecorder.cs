@@ -625,6 +625,36 @@ namespace UniHTN.Editor
             return BitConverter.ToString(hash).Replace("-", string.Empty);
         }
 
+        public static string Rename(string path, string newName)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                return path;
+            }
+
+            newName = Sanitize(newName);
+            string currentName = Path.GetFileNameWithoutExtension(path);
+            if (string.Equals(currentName, newName, StringComparison.OrdinalIgnoreCase))
+            {
+                return path;
+            }
+
+            string target = Path.Combine(Path.GetDirectoryName(path) ?? HtnPaths.StatsFolder, newName + ".json");
+            if (File.Exists(target)
+                && !string.Equals(Path.GetFullPath(target), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+            {
+                target = UniquePath(newName);
+            }
+
+            if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+            {
+                return path;
+            }
+
+            File.Move(path, target);
+            return target;
+        }
+
         private static string UniquePath(string name)
         {
             string folder = HtnPaths.StatsFolder;

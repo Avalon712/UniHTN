@@ -1016,8 +1016,7 @@ namespace UniHTN.Editor
             _dumpName = EditorGUILayout.TextField(_dumpName);
             if (GUILayout.Button("Dump", GUILayout.Width(70f)))
             {
-                string path = PlanStatsRecorder.Dump(agent, _dumpName);
-                EditorUtility.RevealInFinder(path);
+                PlanStatsRecorder.Dump(agent, _dumpName);
             }
 
             EditorGUILayout.EndHorizontal();

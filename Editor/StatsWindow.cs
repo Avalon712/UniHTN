@@ -20,6 +20,9 @@ namespace UniHTN.Editor
         private int _drag;
         private int _rowIndex = -1;
         private int _planIndex = -1;
+        private bool _renaming;
+        private bool _renameFocus;
+        private string _renameBuffer = string.Empty;
 
         [MenuItem("UniHTN/Stats")]
         public static void Open()
@@ -49,8 +52,52 @@ namespace UniHTN.Editor
                 RefreshRows(true);
             }
 
-            GUILayout.FlexibleSpace();
-            EditorGUILayout.LabelField(HtnPaths.ToDisplayPath(HtnPaths.StatsFolder), EditorStyles.miniLabel);
+            Row selected = SelectedRow();
+            using (new EditorGUI.DisabledScope(selected == null))
+            {
+                if (GUILayout.Button("Delete", EditorStyles.toolbarButton, GUILayout.Width(58f)))
+                {
+                    DeleteRow(selected);
+                }
+
+                if (GUILayout.Button("Rename", EditorStyles.toolbarButton, GUILayout.Width(64f)))
+                {
+                    BeginRename();
+                }
+            }
+
+            using (new EditorGUI.DisabledScope(CountState(PlanStatsDomainState.Obsolete) == 0))
+            {
+                if (GUILayout.Button("Delete O", EditorStyles.toolbarButton, GUILayout.Width(68f)))
+                {
+                    DeleteState(PlanStatsDomainState.Obsolete);
+                }
+            }
+
+            using (new EditorGUI.DisabledScope(CountState(PlanStatsDomainState.Modified) == 0))
+            {
+                if (GUILayout.Button("Delete M", EditorStyles.toolbarButton, GUILayout.Width(68f)))
+                {
+                    DeleteState(PlanStatsDomainState.Modified);
+                }
+            }
+
+            using (new EditorGUI.DisabledScope(CountState(PlanStatsDomainState.Deleted) == 0))
+            {
+                if (GUILayout.Button("Delete D", EditorStyles.toolbarButton, GUILayout.Width(68f)))
+                {
+                    DeleteState(PlanStatsDomainState.Deleted);
+                }
+            }
+
+            using (new EditorGUI.DisabledScope(_rows.Count == 0))
+            {
+                if (GUILayout.Button("Delete All", EditorStyles.toolbarButton, GUILayout.Width(76f)))
+                {
+                    DeleteAll();
+                }
+            }
+
             EditorGUILayout.EndHorizontal();
 
             Rect body = EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
@@ -128,14 +175,57 @@ namespace UniHTN.Editor
                 GUI.color = new Color(0.62f, 0.62f, 0.66f, 1f);
             }
 
-            GUI.Label(content, label);
+            if (_renaming && selected)
+            {
+                GUI.color = Color.white;
+                Event key = Event.current;
+                if (key.type == EventType.KeyDown && GUI.GetNameOfFocusedControl() == "StatsRename")
+                {
+                    if (key.keyCode == KeyCode.Return || key.keyCode == KeyCode.KeypadEnter)
+                    {
+                        ApplyRename(row);
+                        key.Use();
+                    }
+                    else if (key.keyCode == KeyCode.Escape)
+                    {
+                        _renaming = false;
+                        key.Use();
+                        Repaint();
+                    }
+                }
+
+                GUI.SetNextControlName("StatsRename");
+                if (_renameFocus)
+                {
+                    EditorGUI.FocusTextInControl("StatsRename");
+                    _renameFocus = false;
+                }
+
+                _renameBuffer = EditorGUI.TextField(content, _renameBuffer);
+            }
+            else
+            {
+                GUI.Label(content, label);
+            }
+
             GUI.color = previous;
             if (Event.current.type == EventType.MouseDown
                 && Event.current.button == 0
-                && rect.Contains(Event.current.mousePosition))
+                && rect.Contains(Event.current.mousePosition)
+                && !(_renaming && selected))
+            {
+                _renaming = false;
+                _rowIndex = index;
+                _planIndex = row.Document?.plans != null ? row.Document.plans.Count - 1 : -1;
+                Event.current.Use();
+                Repaint();
+            }
+
+            if (Event.current.type == EventType.ContextClick && rect.Contains(Event.current.mousePosition))
             {
                 _rowIndex = index;
                 _planIndex = row.Document?.plans != null ? row.Document.plans.Count - 1 : -1;
+                ShowRowMenu(row);
                 Event.current.Use();
                 Repaint();
             }
@@ -298,6 +388,159 @@ namespace UniHTN.Editor
         private PlanStatsDocument SelectedDocument()
         {
             return SelectedRow()?.Document;
+        }
+
+        private int CountState(PlanStatsDomainState state)
+        {
+            int count = 0;
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                if (_rows[i].State == state)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        private void ShowRowMenu(Row row)
+        {
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("Delete"), false, () => DeleteRow(row));
+            menu.AddItem(new GUIContent("Rename"), false, BeginRename);
+            menu.AddSeparator(string.Empty);
+            AddStateItem(menu, "Delete O", PlanStatsDomainState.Obsolete);
+            AddStateItem(menu, "Delete M", PlanStatsDomainState.Modified);
+            AddStateItem(menu, "Delete D", PlanStatsDomainState.Deleted);
+            if (_rows.Count == 0)
+            {
+                menu.AddDisabledItem(new GUIContent("Delete All"));
+            }
+            else
+            {
+                menu.AddItem(new GUIContent("Delete All"), false, DeleteAll);
+            }
+
+            menu.ShowAsContext();
+        }
+
+        private void AddStateItem(GenericMenu menu, string label, PlanStatsDomainState state)
+        {
+            if (CountState(state) == 0)
+            {
+                menu.AddDisabledItem(new GUIContent(label));
+                return;
+            }
+
+            menu.AddItem(new GUIContent(label), false, () => DeleteState(state));
+        }
+
+        private void BeginRename()
+        {
+            Row row = SelectedRow();
+            if (row == null)
+            {
+                return;
+            }
+
+            _renaming = true;
+            _renameFocus = true;
+            _renameBuffer = row.Name;
+            Repaint();
+        }
+
+        private void ApplyRename(Row row)
+        {
+            if (row == null || string.IsNullOrEmpty(row.Path))
+            {
+                _renaming = false;
+                return;
+            }
+
+            string source = row.Path;
+            string name = _renameBuffer;
+            _renaming = false;
+            EditorApplication.delayCall += () =>
+            {
+                string path = PlanStatsRecorder.Rename(source, name);
+                if (this == null)
+                {
+                    return;
+                }
+
+                RefreshRows(true);
+                for (int i = 0; i < _rows.Count; i++)
+                {
+                    if (string.Equals(_rows[i].Path, path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _rowIndex = i;
+                        break;
+                    }
+                }
+
+                Repaint();
+            };
+        }
+
+        private void DeleteRow(Row row)
+        {
+            if (row == null || string.IsNullOrEmpty(row.Path))
+            {
+                return;
+            }
+
+            DeletePaths(new[] { row.Path });
+        }
+
+        private void DeleteState(PlanStatsDomainState state)
+        {
+            var paths = new List<string>();
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                if (_rows[i].State == state)
+                {
+                    paths.Add(_rows[i].Path);
+                }
+            }
+
+            DeletePaths(paths);
+        }
+
+        private void DeleteAll()
+        {
+            var paths = new List<string>(_rows.Count);
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                paths.Add(_rows[i].Path);
+            }
+
+            DeletePaths(paths);
+        }
+
+        private void DeletePaths(IReadOnlyList<string> paths)
+        {
+            _renaming = false;
+            var copy = new List<string>(paths);
+            EditorApplication.delayCall += () =>
+            {
+                for (int i = 0; i < copy.Count; i++)
+                {
+                    string path = copy[i];
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                }
+
+                if (this == null)
+                {
+                    return;
+                }
+
+                RefreshRows(true);
+                Repaint();
+            };
         }
 
         private void RefreshRows(bool force)
