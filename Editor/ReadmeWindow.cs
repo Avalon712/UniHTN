@@ -32,7 +32,7 @@ namespace UniHTN.Editor
             EditorApplication.delayCall += OpenOnFirstImport;
         }
 
-        [MenuItem("UniHTN/README")]
+        [MenuItem("UniHTN/README", false, 1100)]
         public static void Open()
         {
             var window = GetWindow<ReadmeWindow>("UniHTN README");
