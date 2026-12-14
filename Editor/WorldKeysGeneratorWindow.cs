@@ -1061,11 +1061,11 @@ namespace UniHTN.Editor
                 return;
             }
 
-            // 用标准 popup 外观，选中行时明显是下拉框
+            // 用标准 popup 外观，选中行时明显是下拉框。
+            // 此处仍在 ScrollView 的 GUI 组里，DropDown 会自己换算到屏幕坐标。
             if (EditorGUI.DropdownButton(rect, new GUIContent(key.DataType.ToString()), FocusType.Keyboard, Styles.TypePopup))
             {
-                Rect activator = ContentToWindowRect(rect);
-                ShowDataTypeMenu(activator, tag, key);
+                ShowDataTypeMenu(rect, tag, key);
             }
         }
 
