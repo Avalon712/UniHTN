@@ -49,11 +49,11 @@ namespace UniHTN
         public bool disposed
         {
             get => _disposed;
-            set
+            internal set
             {
-                if (_disposed == value) return;
+                if (_disposed || _disposed == value) return;
                 _disposed = value;
-                if (_disposed)
+                if (value)
                 {
                     OnDisable();
                     OnDestroy();
