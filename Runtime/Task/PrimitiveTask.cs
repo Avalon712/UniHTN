@@ -12,7 +12,7 @@ namespace UniHTN
         [SerializeField, ListEffect]
         internal List<ulong> effects = new List<ulong>();
         
-        internal ETaskExecuteStatus Execute(PlanAgent agent)
+        internal ETaskExecuteStatus Execute(AIAgent agent)
         {
             ETaskExecuteStatus status = OnExecute(agent);
             
@@ -30,7 +30,7 @@ namespace UniHTN
             return status;
         }
 
-        internal void FailIfUnsatisfyTaskPrecondition(PlanAgent agent)
+        internal void FailIfUnsatisfyTaskPrecondition(AIAgent agent)
         {
             OnFail(agent);
         }
@@ -49,14 +49,14 @@ namespace UniHTN
             }
         }
         
-        protected virtual void OnFail(PlanAgent agent)
+        protected virtual void OnFail(AIAgent agent)
         {
         }
 
-        protected virtual void OnSuccess(PlanAgent agent)
+        protected virtual void OnSuccess(AIAgent agent)
         {
         }
         
-        protected abstract ETaskExecuteStatus OnExecute(PlanAgent agent);
+        protected abstract ETaskExecuteStatus OnExecute(AIAgent agent);
     }
 }

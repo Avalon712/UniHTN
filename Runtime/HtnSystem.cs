@@ -5,9 +5,9 @@ namespace UniHTN
 {
     public static class HtnSystem
     {
-        private static Dictionary<int, PlanAgent> _agents;
+        private static Dictionary<int, AIAgent> _agents;
         private static List<int> _destroyAgents;
-        private static List<PlanAgent> _appendingAgents;
+        private static List<AIAgent> _appendingAgents;
         private static Ticker _ticker;
         private static bool _disposed;
         
@@ -15,9 +15,9 @@ namespace UniHTN
         private static void Initialize()
         {
             _disposed = false;
-            _agents = new Dictionary<int, PlanAgent>(128);
+            _agents = new Dictionary<int, AIAgent>(128);
             _destroyAgents = new List<int>(4);
-            _appendingAgents = new List<PlanAgent>(4);
+            _appendingAgents = new List<AIAgent>(4);
             
             InstallTick();
             
@@ -85,15 +85,15 @@ namespace UniHTN
         {
             if(_disposed) return;
 
-            foreach (PlanAgent agent in _appendingAgents)
+            foreach (AIAgent agent in _appendingAgents)
             {
                 _agents.Add(KeyOf(agent.go), agent);
             }
             _appendingAgents.Clear();
             
-            foreach (KeyValuePair<int, PlanAgent> pair in _agents)
+            foreach (KeyValuePair<int, AIAgent> pair in _agents)
             {
-                PlanAgent agent = pair.Value;
+                AIAgent agent = pair.Value;
 
                 if (agent.disposed)
                 {
@@ -137,21 +137,25 @@ namespace UniHTN
         
         private static int KeyOf(GameObject go) => go.GetInstanceID();
 
-        public static void CreateAgent(Domain domain, GameObject go)
+        public static void CreateAgent<T>(Domain domain, GameObject go) where T : AIAgent, new()
         {
             if (go == null || domain == null || _agents == null) return;
             if (_agents.ContainsKey(KeyOf(go))) return;
-            foreach (PlanAgent agent in _appendingAgents)
+            foreach (AIAgent agent in _appendingAgents)
             {
                 if (agent.go == go) return;
             }
-            _appendingAgents.Add(new PlanAgent(domain, go));
+
+            T planAgent = new T();
+            planAgent.CreateInternal(domain, go);
+            planAgent.enabled = true;
+            _appendingAgents.Add(planAgent);
         }
 
         public static void DestroyAgent(GameObject go)
         {
             if(go == null || _agents == null) return;
-            if(_agents.TryGetValue(KeyOf(go), out PlanAgent agent))
+            if(_agents.TryGetValue(KeyOf(go), out AIAgent agent))
             {
                 agent.disposed = true;
             }
@@ -176,13 +180,13 @@ namespace UniHTN
         public static void DisableAgent(GameObject go)
         {
             if(go == null || _agents == null) return;
-            if (_agents.TryGetValue(KeyOf(go), out PlanAgent agent))
+            if (_agents.TryGetValue(KeyOf(go), out AIAgent agent))
             {
                 agent.enabled = false;
             }
             else
             {
-                foreach (PlanAgent append in _appendingAgents)
+                foreach (AIAgent append in _appendingAgents)
                 {
                     if (append.go != go) continue;
                     append.enabled = false;
@@ -194,13 +198,13 @@ namespace UniHTN
         public static void EnableAgent(GameObject go)
         {
             if(go == null || _agents == null) return;
-            if (_agents.TryGetValue(KeyOf(go), out PlanAgent agent))
+            if (_agents.TryGetValue(KeyOf(go), out AIAgent agent))
             {
                 agent.enabled = true;
             }
             else
             {
-                foreach (PlanAgent append in _appendingAgents)
+                foreach (AIAgent append in _appendingAgents)
                 {
                     if (append.go != go) continue;
                     append.enabled = true;
@@ -210,7 +214,7 @@ namespace UniHTN
         }
 
         /// <summary>编辑器调试：收集当前全部 Agent（含待加入队列）。</summary>
-        internal static void CollectAgents(List<PlanAgent> results)
+        internal static void CollectAgents(List<AIAgent> results)
         {
             results?.Clear();
             if (_disposed || results == null)
@@ -220,7 +224,7 @@ namespace UniHTN
 
             if (_agents != null)
             {
-                foreach (KeyValuePair<int, PlanAgent> pair in _agents)
+                foreach (KeyValuePair<int, AIAgent> pair in _agents)
                 {
                     if (pair.Value != null && !pair.Value.disposed)
                     {
@@ -236,7 +240,7 @@ namespace UniHTN
 
             for (int i = 0; i < _appendingAgents.Count; i++)
             {
-                PlanAgent agent = _appendingAgents[i];
+                AIAgent agent = _appendingAgents[i];
                 if (agent != null && !agent.disposed)
                 {
                     results.Add(agent);

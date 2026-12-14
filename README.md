@@ -62,7 +62,7 @@ using UniHTN;
 
 public class Attack : PrimitiveTask
 {
-    protected override ETaskExecuteStatus OnExecute(PlanAgent agent)
+    protected override ETaskExecuteStatus OnExecute(AIAgent agent)
     {
         return ETaskExecuteStatus.Succeeded;
     }
@@ -117,14 +117,17 @@ Blackboard 是给代码放临时对象的，不要把 Blackboard 的 key 写进�
 using UniHTN;
 using UnityEngine;
 
+public class NpcAgent : AIAgent
+{
+}
+
 public class NpcBrain : MonoBehaviour
 {
     public Domain domain;
 
     private void Start()
     {
-        HtnSystem.CreateAgent(domain, gameObject);
-        HtnSystem.EnableAgent(gameObject);
+        HtnSystem.CreateAgent<NpcAgent>(domain, gameObject);
     }
 
     private void OnDestroy()
@@ -142,7 +145,7 @@ public class NpcBrain : MonoBehaviour
 2. Agent 处于启用状态、并且当前没有计划时，从 Domain 的 Root 开始规划。
 3. 规划得到的原子任务逐个执行。`Running` 会留到下一帧；`Failed` 或执行期前置条件失败会清空计划，下一帧重规划。
 
-`CreateAgent` 之后 Agent 默认是停用的，传感器仍会写状态，但不会规划和执行，所以要再调用 `EnableAgent`。`DisableAgent` 只暂停规划和执行。`DestroyAgent` 在对象销毁时调用。同一个 GameObject 不要创建第二个 Agent。
+`CreateAgent<T>` 的 `T` 必须是 `AIAgent` 的子类，并且有无参构造。创建后 Agent 会立刻启用。`DisableAgent` 只暂停规划和执行，`EnableAgent` 再打开。`DestroyAgent` 在对象销毁时调用。同一个 GameObject 不要创建第二个 Agent。
 
 ---
 

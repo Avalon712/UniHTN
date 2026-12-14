@@ -35,7 +35,7 @@ namespace UniHTN
         private static readonly List<MethodPlanStep> EditorMethods = new List<MethodPlanStep>(16);
 #endif
 
-        public static void Plan(PlanAgent agent)
+        public static void Plan(AIAgent agent)
         {
             agent.plan.Clear();
 #if UNITY_EDITOR

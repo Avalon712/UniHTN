@@ -6,26 +6,26 @@ using UnityEngine;
 namespace UniHTN.Editor
 {
     /// <summary>
-    /// 运行时调试：查看并修改 PlanAgent 的世界状态与 Blackboard，计划队列只读。
+    /// 运行时调试：查看并修改 AIAgent 的世界状态与 Blackboard，计划队列只读。
     /// </summary>
     public sealed class RuntimeDebugWindow : EditorWindow
     {
         private static readonly string[] AgentTabs = { "Alive", "Dead" };
         private static readonly string[] RightTabs = { "All", "World State", "Blackboard", "Plan", "Stats" };
 
-        private readonly List<PlanAgent> _agents = new List<PlanAgent>();
-        private readonly List<PlanAgent> _dead = new List<PlanAgent>();
-        private readonly List<PlanAgent> _previousAlive = new List<PlanAgent>();
-        private readonly Dictionary<PlanAgent, string> _agentNames = new Dictionary<PlanAgent, string>();
+        private readonly List<AIAgent> _agents = new List<AIAgent>();
+        private readonly List<AIAgent> _dead = new List<AIAgent>();
+        private readonly List<AIAgent> _previousAlive = new List<AIAgent>();
+        private readonly Dictionary<AIAgent, string> _agentNames = new Dictionary<AIAgent, string>();
         private readonly List<KeyValuePair<WorldKey, int>> _worldEntries = new List<KeyValuePair<WorldKey, int>>();
         private readonly List<PrimitiveTask> _planTasks = new List<PrimitiveTask>();
-        private readonly Dictionary<PlanAgent, BlackboardViewState> _blackboardViews = new Dictionary<PlanAgent, BlackboardViewState>();
-        private readonly List<PlanAgent> _blackboardViewPrune = new List<PlanAgent>();
+        private readonly Dictionary<AIAgent, BlackboardViewState> _blackboardViews = new Dictionary<AIAgent, BlackboardViewState>();
+        private readonly List<AIAgent> _blackboardViewPrune = new List<AIAgent>();
 
         private readonly List<WorldTagGroup> _worldGroups = new List<WorldTagGroup>();
         private readonly HashSet<int> _collapsedWorldTags = new HashSet<int>();
 
-        private PlanAgent _selected;
+        private AIAgent _selected;
         private Vector2 _leftScroll;
         private Vector2 _rightScroll;
         private Vector2 _statsScroll;
@@ -42,7 +42,7 @@ namespace UniHTN.Editor
         private int _agentTab;
         private int _rightTab;
         private int _statsIndex = -1;
-        private PlanAgent _statsAgent;
+        private AIAgent _statsAgent;
 
         [MenuItem("UniHTN/Runtime Debugger")]
         public static void Open()
@@ -285,7 +285,7 @@ namespace UniHTN.Editor
         {
             for (int i = 0; i < _agents.Count; i++)
             {
-                PlanAgent agent = _agents[i];
+                AIAgent agent = _agents[i];
                 if (agent == null || agent.disposed)
                 {
                     continue;
@@ -308,7 +308,7 @@ namespace UniHTN.Editor
             HtnSystem.CollectAgents(_agents);
             for (int i = 0; i < _previousAlive.Count; i++)
             {
-                PlanAgent previous = _previousAlive[i];
+                AIAgent previous = _previousAlive[i];
                 if (previous == null)
                 {
                     continue;
@@ -331,7 +331,7 @@ namespace UniHTN.Editor
             _previousAlive.Clear();
             for (int i = 0; i < _agents.Count; i++)
             {
-                PlanAgent agent = _agents[i];
+                AIAgent agent = _agents[i];
                 _previousAlive.Add(agent);
                 if (agent != null && agent.go != null)
                 {
@@ -342,7 +342,7 @@ namespace UniHTN.Editor
             PruneBlackboardViews();
         }
 
-        private bool IsDead(PlanAgent agent)
+        private bool IsDead(AIAgent agent)
         {
             return agent != null && _dead.Contains(agent);
         }
@@ -350,7 +350,7 @@ namespace UniHTN.Editor
         private void PruneBlackboardViews()
         {
             _blackboardViewPrune.Clear();
-            foreach (KeyValuePair<PlanAgent, BlackboardViewState> pair in _blackboardViews)
+            foreach (KeyValuePair<AIAgent, BlackboardViewState> pair in _blackboardViews)
             {
                 if (pair.Key == null || (!_agents.Contains(pair.Key) && !_dead.Contains(pair.Key)))
                 {
@@ -378,7 +378,7 @@ namespace UniHTN.Editor
 
             EditorGUILayout.Space(4f);
 
-            List<PlanAgent> source = agentTab == 0 ? _agents : _dead;
+            List<AIAgent> source = agentTab == 0 ? _agents : _dead;
             // 用进入本帧时的搜索词过滤。搜索框在后面才改字符串，避免和上一帧的布局行数不一致。
             string query = AgentQuery();
             int shown = 0;
@@ -412,11 +412,11 @@ namespace UniHTN.Editor
 
             if (!EditorApplication.isPlaying)
             {
-                EditorGUILayout.HelpBox("Start Play Mode to list PlanAgents.", MessageType.Info);
+                EditorGUILayout.HelpBox("Start Play Mode to list AIAgents.", MessageType.Info);
             }
             else if (source.Count == 0)
             {
-                EditorGUILayout.HelpBox(agentTab == 0 ? "No active PlanAgent." : "No dead PlanAgent.", MessageType.Info);
+                EditorGUILayout.HelpBox(agentTab == 0 ? "No active AIAgent." : "No dead AIAgent.", MessageType.Info);
             }
             else if (shown == 0)
             {
@@ -446,7 +446,7 @@ namespace UniHTN.Editor
             return string.IsNullOrEmpty(_agentSearch) ? string.Empty : _agentSearch.Trim();
         }
 
-        private string AgentLabel(PlanAgent agent)
+        private string AgentLabel(AIAgent agent)
         {
             if (agent != null && agent.go != null)
             {
@@ -461,7 +461,7 @@ namespace UniHTN.Editor
             return "(missing GameObject)";
         }
 
-        private bool AgentMatches(PlanAgent agent, string query)
+        private bool AgentMatches(AIAgent agent, string query)
         {
             if (agent == null)
             {
@@ -484,7 +484,7 @@ namespace UniHTN.Editor
                 && agent.domain.name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private void DrawAgentRow(PlanAgent agent, int rowIndex)
+        private void DrawAgentRow(AIAgent agent, int rowIndex)
         {
             if (agent == null)
             {
@@ -658,7 +658,7 @@ namespace UniHTN.Editor
             EditorGUILayout.EndVertical();
         }
 
-        private void DrawAgentHeader(PlanAgent agent, bool readOnly)
+        private void DrawAgentHeader(AIAgent agent, bool readOnly)
         {
             BeginSection("Agent");
             using (new EditorGUI.DisabledScope(true))
@@ -705,7 +705,7 @@ namespace UniHTN.Editor
             SceneView.lastActiveSceneView?.FrameSelected();
         }
 
-        private void DrawWorldState(PlanAgent agent, bool editable)
+        private void DrawWorldState(AIAgent agent, bool editable)
         {
             agent.world.CopyTo(_worldEntries);
             _worldEntries.Sort(CompareWorldEntries);
@@ -813,7 +813,7 @@ namespace UniHTN.Editor
             return (tagName + "." + keyName).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private void DrawWorldTagGroup(PlanAgent agent, WorldTagGroup group, bool searching, bool editable)
+        private void DrawWorldTagGroup(AIAgent agent, WorldTagGroup group, bool searching, bool editable)
         {
             bool storedOpen = !_collapsedWorldTags.Contains(group.TagId);
             bool expanded = searching || storedOpen;
@@ -921,7 +921,7 @@ namespace UniHTN.Editor
             keyName = $"#{key.Index}";
         }
 
-        private static void DrawWorldRow(PlanAgent agent, WorldKey key, int raw, string labelText, bool editable)
+        private static void DrawWorldRow(AIAgent agent, WorldKey key, int raw, string labelText, bool editable)
         {
             Rect row = EditorGUILayout.GetControlRect();
             const float typeWidth = 52f;
@@ -970,9 +970,9 @@ namespace UniHTN.Editor
             }
         }
 
-        private void DrawBlackboard(PlanAgent agent, bool editable)
+        private void DrawBlackboard(AIAgent agent, bool editable)
         {
-            Blackboard blackboard = agent.existingBlackboard;
+            Blackboard blackboard = agent.blackboard;
             int count = blackboard != null ? blackboard.Count : 0;
             BeginSection($"Blackboard ({count})");
             if (blackboard == null || count == 0)
@@ -997,7 +997,7 @@ namespace UniHTN.Editor
             EndSection();
         }
 
-        private void DrawStats(PlanAgent agent)
+        private void DrawStats(AIAgent agent)
         {
             IReadOnlyList<PlanStatsPlanEntry> plans = PlanStatsRecorder.GetPlans(agent);
             if (_statsAgent != agent)
@@ -1090,7 +1090,7 @@ namespace UniHTN.Editor
             }
         }
 
-        private void DrawPlan(PlanAgent agent)
+        private void DrawPlan(AIAgent agent)
         {
             agent.plan.CopyTo(_planTasks);
             BeginSection($"Plan ({_planTasks.Count})");

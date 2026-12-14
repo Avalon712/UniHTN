@@ -9,7 +9,7 @@ namespace UniHTN
         [SerializeField, ListWorldKey]
         internal List<uint> worldKeys = new List<uint>();
         
-        internal void UpdateWorldState(PlanAgent agent)
+        internal void UpdateWorldState(AIAgent agent)
         {
             OnUpdateWorldState(new SensorAgent(agent, worldKeys));
         }

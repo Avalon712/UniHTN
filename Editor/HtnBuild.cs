@@ -222,7 +222,7 @@ namespace UniHTN.Editor
             AppendSummary(sb, summary);
             sb.Append("public class ").Append(name).AppendLine(" : PrimitiveTask");
             sb.AppendLine("{");
-            sb.AppendLine("    protected override ETaskExecuteStatus OnExecute(PlanAgent agent)");
+            sb.AppendLine("    protected override ETaskExecuteStatus OnExecute(AIAgent agent)");
             sb.AppendLine("    {");
             sb.AppendLine("        throw new System.NotImplementedException();");
             sb.AppendLine("    }");

@@ -12,9 +12,9 @@ namespace UniHTN
         public Blackboard blackboard => _agent.blackboard;
         
         private readonly List<uint> _worldKeys;
-        private readonly PlanAgent _agent;
+        private readonly AIAgent _agent;
 
-        internal SensorAgent(PlanAgent agent, List<uint> worldKeys)
+        internal SensorAgent(AIAgent agent, List<uint> worldKeys)
         {
             _agent = agent;
             _worldKeys = worldKeys;

@@ -80,8 +80,8 @@ namespace UniHTN.Editor
     {
         public const int Capacity = 50;
 
-        private static readonly Dictionary<PlanAgent, List<PlanStatsPlanEntry>> PlansByAgent =
-            new Dictionary<PlanAgent, List<PlanStatsPlanEntry>>();
+        private static readonly Dictionary<AIAgent, List<PlanStatsPlanEntry>> PlansByAgent =
+            new Dictionary<AIAgent, List<PlanStatsPlanEntry>>();
 
         static PlanStatsRecorder()
         {
@@ -93,7 +93,7 @@ namespace UniHTN.Editor
             PlansByAgent.Clear();
         }
 
-        public static IReadOnlyList<PlanStatsPlanEntry> GetPlans(PlanAgent agent)
+        public static IReadOnlyList<PlanStatsPlanEntry> GetPlans(AIAgent agent)
         {
             if (agent != null && PlansByAgent.TryGetValue(agent, out List<PlanStatsPlanEntry> plans))
             {
@@ -104,7 +104,7 @@ namespace UniHTN.Editor
         }
 
         internal static void Record(
-            PlanAgent agent,
+            AIAgent agent,
             bool success,
             double elapsedMs,
             List<PrimitiveTask> tasks,
@@ -143,7 +143,7 @@ namespace UniHTN.Editor
         }
 
         /// <summary>reason：0 全部任务执行成功，1 前置条件不满足，2 任务返回失败。</summary>
-        internal static void Report(PlanAgent agent, string taskName, int reason)
+        internal static void Report(AIAgent agent, string taskName, int reason)
         {
             if (agent == null || !PlansByAgent.TryGetValue(agent, out List<PlanStatsPlanEntry> plans) || plans.Count == 0)
             {
@@ -379,7 +379,7 @@ namespace UniHTN.Editor
             return $"{seconds}s{ms}ms";
         }
 
-        public static string DefaultName(PlanAgent agent)
+        public static string DefaultName(AIAgent agent)
         {
             string stamp = DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture);
             string domain = Sanitize(agent != null && agent.domain != null ? agent.domain.name : "Domain");
@@ -392,7 +392,7 @@ namespace UniHTN.Editor
             return name;
         }
 
-        public static string Dump(PlanAgent agent, string name)
+        public static string Dump(AIAgent agent, string name)
         {
             if (string.IsNullOrWhiteSpace(name))
             {
@@ -503,7 +503,7 @@ namespace UniHTN.Editor
             }
         }
 
-        private static void CaptureWorld(PlanAgent agent, PlanStatsPlanEntry entry)
+        private static void CaptureWorld(AIAgent agent, PlanStatsPlanEntry entry)
         {
             if (agent?.world == null)
             {

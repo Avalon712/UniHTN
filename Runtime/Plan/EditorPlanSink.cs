@@ -17,7 +17,7 @@ namespace UniHTN
         private static MethodInfo _report;
 
         public static void Record(
-            PlanAgent agent,
+            AIAgent agent,
             bool success,
             double elapsedMs,
             List<PrimitiveTask> tasks,
@@ -49,7 +49,7 @@ namespace UniHTN
             }
         }
 
-        public static void Report(PlanAgent agent, string taskName, int reason)
+        public static void Report(AIAgent agent, string taskName, int reason)
         {
             Resolve();
             if (_report == null)

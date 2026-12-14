@@ -2,7 +2,7 @@ namespace UniHTN
 {
     internal static class PlanRunner
     {
-        public static void Run(PlanAgent agent)
+        public static void Run(AIAgent agent)
         {
             if (agent.plan.IsEmpty) return;
             PrimitiveTask task = agent.plan.Peek();
