@@ -2427,6 +2427,7 @@ namespace UniHTN.Editor
             private string _exportPath = WorldKeyEditor.DefaultExportPath;
             private string _exportNamespace = WorldKeyEditor.DefaultNamespace;
             private string _namespaceError = string.Empty;
+            private int _suppressPathEdit;
 
             public static void Open(WorldKeyEditor editor, Action onChanged)
             {
@@ -2436,8 +2437,8 @@ namespace UniHTN.Editor
                 window._exportPath = editor.ExportPath;
                 window._exportNamespace = editor.ExportNamespace;
                 window._namespaceError = string.Empty;
-                window.minSize = new Vector2(480f, 220f);
-                window.maxSize = new Vector2(720f, 300f);
+                window.minSize = new Vector2(520f, 248f);
+                window.maxSize = new Vector2(860f, 360f);
                 window.ShowUtility();
                 window.Focus();
             }
@@ -2454,15 +2455,21 @@ namespace UniHTN.Editor
                 EditorGUILayout.LabelField("Export Settings", EditorStyles.boldLabel);
                 EditorGUILayout.Space(4f);
 
+                EditorGUILayout.LabelField("Export Path");
                 EditorGUILayout.BeginHorizontal();
                 EditorGUI.BeginChangeCheck();
-                _exportPath = EditorGUILayout.TextField("Export Path", _exportPath);
-                if (EditorGUI.EndChangeCheck())
+                string editedPath = EditorGUILayout.TextArea(_exportPath, GUILayout.MinHeight(36f));
+                if (EditorGUI.EndChangeCheck() && _suppressPathEdit <= 0)
                 {
-                    ApplyPath(_exportPath);
+                    ApplyPath(editedPath);
                 }
 
-                if (GUILayout.Button("Browse…", GUILayout.Width(64f)))
+                if (Event.current.type == EventType.Repaint && _suppressPathEdit > 0)
+                {
+                    _suppressPathEdit--;
+                }
+
+                if (GUILayout.Button("Browse…", GUILayout.Width(72f), GUILayout.Height(36f)))
                 {
                     Browse();
                 }
@@ -2536,27 +2543,53 @@ namespace UniHTN.Editor
 
             private void Browse()
             {
+                string startDir = Application.dataPath;
+                string current = (_exportPath ?? string.Empty).Replace('\\', '/');
+                string currentName = Path.GetFileName(current);
+                if (current.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                {
+                    string absCurrent = Path.GetFullPath(Path.Combine(
+                        Directory.GetParent(Application.dataPath)!.FullName,
+                        current));
+                    string dir = Directory.Exists(absCurrent) ? absCurrent : Path.GetDirectoryName(absCurrent);
+                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                    {
+                        startDir = dir;
+                    }
+                }
+
                 string absolute = EditorUtility.SaveFilePanel(
                     "Export WorldKeys.g.cs",
-                    Application.dataPath,
-                    "WorldKeys.g.cs",
+                    startDir,
+                    string.IsNullOrEmpty(currentName) ? "WorldKeys.g.cs" : currentName,
                     "cs");
                 if (string.IsNullOrEmpty(absolute))
                 {
                     return;
                 }
 
-                string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
-                if (!absolute.StartsWith(projectRoot, StringComparison.OrdinalIgnoreCase))
+                string projectRoot = Path.GetFullPath(Directory.GetParent(Application.dataPath)!.FullName)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    .Replace('\\', '/');
+                string full = Path.GetFullPath(absolute).Replace('\\', '/');
+                if (!full.StartsWith(projectRoot + "/", StringComparison.OrdinalIgnoreCase))
                 {
                     EditorUtility.DisplayDialog("Invalid Path", "Export path must be inside the project.", "OK");
                     return;
                 }
 
-                string relative = absolute.Substring(projectRoot.Length)
-                    .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                    .Replace('\\', '/');
+                string relative = full.Substring(projectRoot.Length).TrimStart('/');
+                if (!relative.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                {
+                    EditorUtility.DisplayDialog("Invalid Path", "Export path must be inside the Assets folder.", "OK");
+                    return;
+                }
+
+                GUIUtility.keyboardControl = 0;
+                EditorGUIUtility.editingTextField = false;
+                _suppressPathEdit = 2;
                 ApplyPath(relative);
+                Repaint();
             }
 
             private void ApplyPath(string path)
@@ -2568,6 +2601,7 @@ namespace UniHTN.Editor
 
                 _exportPath = path.Replace('\\', '/');
                 _editor.ExportPath = _exportPath;
+                _editor.Save();
                 _onChanged?.Invoke();
             }
 
