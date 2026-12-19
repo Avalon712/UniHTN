@@ -137,7 +137,7 @@ namespace UniHTN.Editor
                     }
                     else if (BlackboardValueDraw.EditLayout(width, value, out object edited))
                     {
-                        blackboard.Set(key, edited);
+                        blackboard.SetRef(key, edited);
                     }
                 }
             }

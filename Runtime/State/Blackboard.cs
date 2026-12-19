@@ -14,80 +14,179 @@ namespace UniHTN
 
         public int Count => _data.Count;
 
-        public bool ContainsKey(string key)
+        public bool Has(string key)
         {
+            CheckKey(key);
             return _data.ContainsKey(key);
         }
 
         public bool TryGet<T>(string key, out T value) where T : struct
         {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                value = default;
+                return false;
+            }
+
             if (_data.TryGetValue(key, out object stored) && stored is T typed)
             {
                 value = typed;
                 return true;
             }
-
             value = default;
             return false;
         }
-
-        public bool TryGet(string key, out object value)
+        
+        
+        /// <summary>
+        /// 如果当前不存在这个对象则直接将目标值先写入字典中，然后返回内部对象的结构体的引用；如果已经存在，则会检查类型，类型一致时返回内部
+        /// 对象的引用，不一致会抛出异常。这种方式性能更高，对结构的的修改会直接内部的数据
+        /// </summary>
+        /// <param name="key"></param>
+        /// <param name="value"></param>
+        /// <typeparam name="T"></typeparam>
+        /// <returns></returns>
+        public ref T Get<T>(string key, ref T value) where T : struct
         {
-            return _data.TryGetValue(key, out value);
-        }
-
-        public void Set<T>(string key, T value) where T : struct
-        {
-            if (_data.TryGetValue(key, out object stored)
-                && stored != null
-                && stored.GetType() == typeof(T))
+            CheckKey(key);
+            if (!_data.TryGetValue(key, out object stored))
             {
-                Unsafe.Unbox<T>(stored) = value;
-                return;
+                _data[key] = value;
+                stored = _data[key];
+            }
+            else if (stored is not T)
+            {
+                throw new TypeAccessException($"stored type is {Describe(stored)}, but required type is {typeof(T).FullName}");
             }
 
-            _data[key] = value;
+            return ref Unsafe.Unbox<T>(stored);
+        }
+        
+        /// <summary>
+        /// 如果当前不存在这个对象则直接将默认值先写入字典中，然后返回内部对象的结构体的引用；已经有对象则会判断类型，类型不一致会抛出异常。这种方式性能更高，
+        /// 对结构的的修改会直接内部的数据
+        /// </summary>
+        /// <param name="key"></param>
+        /// <typeparam name="T"></typeparam>
+        /// <returns></returns>
+        public ref T Get<T>(string key) where T : struct
+        {
+            CheckKey(key);
+            if (!_data.TryGetValue(key, out object stored))
+            {
+                _data[key] = default(T);
+                stored = _data[key];
+            }
+            else if (stored is not T)
+            {
+                throw new TypeAccessException($"stored type is {Describe(stored)}, but required type is {typeof(T).FullName}");
+            }
+
+            return ref Unsafe.Unbox<T>(stored);
+        }
+        
+        
+        /// <summary>
+        /// 如果当前不存在这个对象则直接将目标值先写入字典中，如果已经存在时，如果类型一致则会在不装箱的情况下更新值，类型不一致抛出异常。这种方式性能更高，
+        /// </summary>
+        /// <param name="key"></param>
+        /// <param name="value"></param>
+        /// <typeparam name="T"></typeparam>
+        public void Set<T>(string key, T value) where T : struct
+        {
+            CheckKey(key);
+            if (!_data.TryGetValue(key, out object stored))
+            {
+                _data[key] = value;
+            }
+            else if (stored is T)
+            {
+                Unsafe.Unbox<T>(stored) = value;
+            }
+            else
+            {
+                throw new TypeAccessException($"stored type is {Describe(stored)}, but required type is {typeof(T).FullName}");
+            }
+        }
+        
+        
+        public bool TryGetRef<T>(string key, out T value) where T : class
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                value = null;
+                return false;
+            }
+
+            if (_data.TryGetValue(key, out object stored) && stored is T typed)
+            {
+                value = typed;
+                return true;
+            }
+            value = null;
+            return false;
         }
 
-        public void Set(string key, object value)
+        /// <summary>
+        /// 更新内部引用，如果当前已经存在一个值，则会判断类型，如果类型一致则允许更新，不一致则
+        /// 不会更新。如果不存在也会直接更新。
+        /// </summary>
+        /// <param name="key"></param>
+        /// <param name="value"></param>
+        /// <typeparam name="T"></typeparam>
+        /// <returns></returns>
+        public bool TrySetRef<T>(string key, T value) where T : class
         {
-            _data[key] = value;
-        }
-
-        public bool TryAdd<T>(string key, T value) where T : struct
-        {
-            if (_data.ContainsKey(key))
+            if (string.IsNullOrWhiteSpace(key))
             {
                 return false;
             }
 
-            _data.Add(key, value);
-            return true;
-        }
-
-        public bool TryAdd(string key, object value)
-        {
-            return _data.TryAdd(key, value);
-        }
-
-        public void Add<T>(string key, T value) where T : struct
-        {
-            if (_data.ContainsKey(key))
+            if (!_data.TryGetValue(key, out object stored))
             {
-                throw new ArgumentException($"An item with the same key has already been added. Key: {key}.", nameof(key));
+                _data[key] = value;
+                return true;
             }
 
-            _data.Add(key, value);
+            if (stored is T)
+            {
+                _data[key] = value;
+                return true;
+            }
+            
+            return false;
         }
-
-        public void Add(string key, object value)
+        
+        /// <summary>
+        /// 不进行任何类型检查直接添加（不推荐）
+        /// </summary>
+        /// <param name="key"></param>
+        /// <param name="value"></param>
+        /// <typeparam name="T"></typeparam>
+        public void SetRef<T>(string key, T value) where T : class
         {
-            _data.Add(key, value);
+            CheckKey(key);
+            _data[key] = value;
         }
+        
 
-        public bool Remove(string key)
+        public bool Delete(string key)
         {
+            CheckKey(key);
             return _data.Remove(key);
+        }
+
+        private static void CheckKey(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw new ArgumentException("Key cannot be null, empty, or whitespace.", nameof(key));
+            }
+        }
+
+        private static string Describe(object stored)
+        {
+            return stored == null ? "null" : stored.GetType().FullName;
         }
 
         public void Clear()
